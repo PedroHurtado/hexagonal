@@ -40,6 +40,10 @@ Al finalizar, el alumnado será capaz de:
 ejercicio con el dominio `Pizza`: repositorios con ISP (`IAdd`/`IGet`/`IUpdate`/`IRemove`),
 adaptadores JPA con *default methods*, mappers con rehidratación y el `Locator`.
 
+**Caso real:** [docs/analisis-arquetipo-ms-demo-sb4](docs/analisis-arquetipo-ms-demo-sb4/) —
+análisis crítico de un arquetipo de microservicio (hexagonal + WebFlux + repositorio
+genérico): qué está mal, qué está bien y cómo debería ser, con *Bad* → *Good*.
+
 Cada carpeta empieza por un `00-README.md` con la agenda del día y continúa
 con un fichero por tema (`01-…md`, `02-…md`, …). Todos los temas siguen la
 misma estructura: problema → definición → *Bad* → *Good* → diagrama →
