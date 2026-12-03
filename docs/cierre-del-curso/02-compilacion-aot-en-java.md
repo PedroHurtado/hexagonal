@@ -1,4 +1,4 @@
-# 2 — La tendencia: compilación AOT en Java y en .NET
+# 2 — La tendencia: compilación AOT en Java
 
 > *"There is no such thing as a free lunch."* — Milton Friedman
 
@@ -8,7 +8,7 @@
 
 | | **JIT** (lo de siempre) | **AOT** (*Ahead-Of-Time*) |
 |---|---|---|
-| Qué se distribuye | *Bytecode* (`.jar`) / IL (`.dll`) + una máquina virtual | Un ejecutable nativo para un SO y una CPU |
+| Qué se distribuye | *Bytecode* (`.jar`) + la JVM | Un ejecutable nativo para un SO y una CPU |
 | Cuándo se compila a máquina | En ejecución, con lo que se observa (perfil) | Al construir, antes de ejecutar |
 | Arranque | Lento (cientos de ms – segundos): cargar clases, interpretar, calentar | Muy rápido (decenas de ms) |
 | Memoria | Alta (metadatos, JIT, código compilado) | Baja |
@@ -21,36 +21,9 @@ Ahí importan **el arranque y los MB**, no el rendimiento pico tras diez minutos
 
 ---
 
-## 2. .NET: Native AOT
+## 2. GraalVM Native Image, Spring AOT y Project Leyden
 
-- **.NET 7** (2022): Native AOT para aplicaciones de consola.
-- **.NET 8** (2023, LTS): ASP.NET Core con **Minimal APIs**, gRPC y *worker services*.
-  Plantilla `dotnet new webapiaot`.
-- **.NET 9 / 10**: más librerías compatibles y menos avisos.
-
-```xml
-<PropertyGroup>
-  <PublishAot>true</PublishAot>
-</PropertyGroup>
-```
-
-```bash
-dotnet publish -c Release -r linux-x64     # binario nativo, sin runtime instalado
-```
-
-**Lo que .NET también prohíbe en AOT** (y conviene saberlo, porque es lo mismo que en Java):
-`Reflection.Emit` (generar código en ejecución), cargar ensamblados dinámicamente, reflexión
-sobre tipos que el *trimmer* ha eliminado. Por eso **MVC con controladores y Razor no están
-soportados**, EF Core lo está solo en parte (modelos compilados, consultas precompiladas
-experimentales) y la serialización JSON debe usar **generadores de código**
-(`JsonSerializerContext`). Microsoft ha ido sustituyendo la reflexión por **source
-generators** en todo el framework.
-
----
-
-## 3. Java: GraalVM Native Image, Spring AOT y Project Leyden
-
-### 3.1 GraalVM Native Image
+### 2.1 GraalVM Native Image
 
 Compila la aplicación y **todo lo que alcanza** (JDK incluido) a un ejecutable nativo.
 Spring Boot 3 lo soporta oficialmente; Quarkus y Micronaut nacieron pensando en ello.
@@ -63,14 +36,13 @@ Spring Boot 3 lo soporta oficialmente; Quarkus y Micronaut nacieron pensando en 
 Cifras típicas de un servicio REST + JPA: arranque de **~2 s → ~0,1 s** y memoria de
 **~250 MB → ~80 MB**.
 
-### 3.2 Spring AOT
+### 2.2 Spring AOT
 
 Spring Boot 3 tiene una fase de **procesamiento AOT** en el build: arranca el contexto "en
 seco", evalúa las condiciones y **genera código Java** que registra los *beans* sin
-reflexión, más los ficheros de metadatos que necesita GraalVM. Es el equivalente a los
-*source generators* de .NET.
+reflexión, más los ficheros de metadatos que necesita GraalVM.
 
-### 3.3 Project Leyden: la vía intermedia (JDK 24+)
+### 2.3 Project Leyden: la vía intermedia (JDK 24+)
 
 En lugar de renunciar a la JVM, Leyden **adelanta trabajo** a una ejecución de
 entrenamiento y lo guarda en una caché:
@@ -87,14 +59,14 @@ usamos en el [Dockerfile](03-docker-optimizado-java-21.md).
 
 ---
 
-## 4. ¿Qué impide (o complica) AOT en Java?
+## 3. ¿Qué impide (o complica) AOT en Java?
 
 La respuesta corta: **el dinamismo de Java y de su ecosistema**. GraalVM trabaja con la
 **suposición de mundo cerrado** (*closed-world assumption*): en el build tiene que conocer
 **todas** las clases, métodos y campos que se usarán en ejecución. Todo lo que se decide en
 ejecución lo rompe.
 
-### 4.1 Reflexión
+### 3.1 Reflexión
 
 `Class.forName(nombre)`, `getDeclaredMethods()`, `field.set(...)`. El análisis estático no
 puede saber qué clase hay en un `String` calculado en ejecución. Si no se declara, **no se
@@ -106,13 +78,13 @@ incluye** y falla en ejecución (`ClassNotFoundException`, `NoSuchMethodExceptio
   `RuntimeHints` de Spring, el **GraalVM Reachability Metadata Repository**, o el *tracing
   agent* (`-agentlib:native-image-agent`) para descubrirlos.
 
-### 4.2 *Proxies* dinámicos de JDK
+### 3.2 *Proxies* dinámicos de JDK
 
 `java.lang.reflect.Proxy` crea clases en ejecución. Los **repositorios de Spring Data**
 (`interface PedidoJpaRepository extends JpaRepository`) son *proxies*. En nativo hay que
 generarlos en el build (Spring AOT lo hace).
 
-### 4.3 Generación de *bytecode* en ejecución
+### 3.3 Generación de *bytecode* en ejecución
 
 El gran problema. Native Image **no puede definir clases nuevas en ejecución**, y muchas
 librerías Java viven de eso:
@@ -125,20 +97,20 @@ librerías Java viven de eso:
 Solución: generar esas clases **en el build** (Spring AOT, *bytecode enhancement* de
 Hibernate en el build) o no usarlas.
 
-### 4.4 Carga dinámica de clases
+### 3.4 Carga dinámica de clases
 
 `ServiceLoader` con implementaciones que no se conocen, `ClassLoader`s propios, *plugins*,
 OSGi, servidores de aplicaciones, recarga en caliente. Todo lo que diga "cargo un `.jar` que
 no estaba al compilar" es incompatible.
 
-### 4.5 Configuración que decide en ejecución
+### 3.5 Configuración que decide en ejecución
 
 En nativo, **el conjunto de *beans* se fija en el build**: `@Profile`,
 `@ConditionalOnProperty` y `@ConditionalOnClass` se evalúan al compilar. Puedes cambiar el
 *valor* de una propiedad al arrancar, pero **no qué *beans* existen**. Un arquetipo que
 elige "Mongo, Oracle o Redis" con propiedades en ejecución no funciona igual en nativo.
 
-### 4.6 Otros
+### 3.6 Otros
 
 - **Recursos** (`getResource`), **serialización Java** (`Serializable`) y **JNI**: se
   declaran.
@@ -154,7 +126,7 @@ elige "Mongo, Oracle o Redis" con propiedades en ejecución no funciona igual en
 - **Tests y depuración**: Mockito no funciona en nativo; los tests nativos van aparte
   (`-PnativeTest`).
 
-### 4.7 Resumen en una tabla
+### 3.7 Resumen en una tabla
 
 | Lo que Java hace en ejecución | Por qué rompe AOT | Cómo se resuelve |
 |---|---|---|
@@ -167,14 +139,14 @@ elige "Mongo, Oracle o Redis" con propiedades en ejecución no funciona igual en
 
 ---
 
-## 5. Qué recomendamos
+## 4. Qué recomendamos
 
 1. **Java 21 + Spring Boot 3** en JVM, imagen optimizada y **CDS**: el 80 % del beneficio de
    arranque sin cambiar nada ([documento 3](03-docker-optimizado-java-21.md)).
 2. **Java 25 (LTS)** en cuanto se pueda: **caché AOT de Leyden**, sin restricciones de mundo
    cerrado.
 3. **GraalVM Native Image** solo donde el arranque o la memoria **se pagan**: *serverless*,
-   CLIs, *scale-to-zero*, cientos de réplicas. Y con el equipo sabiendo lo de la sección 4.
+   CLIs, *scale-to-zero*, cientos de réplicas. Y con el equipo sabiendo lo de la sección 3.
 4. Diseñar pensando en AOT aunque no se use hoy: **constructor en lugar de reflexión,
    generadores de código (MapStruct) en lugar de mapeo por reflexión, pocos `@Conditional`
    decididos en ejecución.** Es, casualmente, lo mismo que pide un buen hexágono:
@@ -185,4 +157,4 @@ elige "Mongo, Oracle o Redis" con propiedades en ejecución no funciona igual en
 ## Mantra
 
 > *"AOT es mundo cerrado: todo lo que Java decidía en ejecución, ahora hay que decidirlo al
-> compilar. Java y .NET convergen: menos reflexión, más código generado en el build."*
+> compilar: menos reflexión, más código generado en el build."*

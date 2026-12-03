@@ -45,7 +45,7 @@ análisis crítico de un arquetipo de microservicio (hexagonal + WebFlux + repos
 genérico): qué está mal, qué está bien y cómo debería ser, con *Bad* → *Good*.
 
 **Cierre del curso:** [docs/cierre-del-curso](docs/cierre-del-curso/) — WebFlux para
-llamar a un legacy frente a Java 21 con hilos virtuales, compilación AOT en Java y .NET,
+llamar a un legacy frente a Java 21 con hilos virtuales, compilación AOT en Java,
 imagen Docker optimizada para Java 21 y `docker-compose` con Spring Cloud Gateway.
 
 Cada carpeta empieza por un `00-README.md` con la agenda del día y continúa

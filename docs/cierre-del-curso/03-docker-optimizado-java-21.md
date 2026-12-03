@@ -124,7 +124,7 @@ ENTRYPOINT ["java", "-XX:SharedArchiveFile=app.jsa", "-jar", "app.jar"]
 - Por eso extraemos el jar **sin** `--launcher`: queda un `app.jar` que referencia `lib/`
   por *classpath*, que es lo que CDS necesita.
 - Es el antecesor directo de la caché AOT de Leyden (Java 24/25): ver el
-  [documento 2](02-aot-java-y-dotnet.md).
+  [documento 2](02-compilacion-aot-en-java.md).
 
 ### (7) La JVM y los límites del contenedor
 

@@ -15,7 +15,7 @@ simple que resuelve el problema real**.
 | # | Tema | Documento |
 |---|---|---|
 | 1 | WebFlux para llamar a un legacy: por qué es una locura, y las ventajas de **Java 21 y los hilos virtuales** | [01](01-webflux-para-llamar-a-un-legacy.md) |
-| 2 | La tendencia: **compilación AOT** en Java y .NET, y **qué la impide en Java** | [02](02-aot-java-y-dotnet.md) |
+| 2 | La tendencia: **compilación AOT** en Java y **qué la impide** | [02](02-compilacion-aot-en-java.md) |
 | 3 | Cómo se **optimiza una imagen Docker** para Java 21 | [03](03-docker-optimizado-java-21.md) |
 | 4 | El **`docker-compose`** con la puerta de enlace de Spring (Spring Cloud Gateway) | [04](04-docker-compose.md) |
 
