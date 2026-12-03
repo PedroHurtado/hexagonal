@@ -1,0 +1,13 @@
+# Lo que no entra en el contexto de build no invalida la caché ni se copia
+target/
+.mvn/
+mvnw
+mvnw.cmd
+.idea/
+.vscode/
+*.iml
+*.log
+.git/
+Dockerfile
+.dockerignore
+README.md

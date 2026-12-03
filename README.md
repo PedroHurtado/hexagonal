@@ -44,6 +44,10 @@ adaptadores JPA con *default methods*, mappers con rehidratación y el `Locator`
 análisis crítico de un arquetipo de microservicio (hexagonal + WebFlux + repositorio
 genérico): qué está mal, qué está bien y cómo debería ser, con *Bad* → *Good*.
 
+**Cierre del curso:** [docs/cierre-del-curso](docs/cierre-del-curso/) — WebFlux para
+llamar a un legacy frente a Java 21 con hilos virtuales, compilación AOT en Java y .NET,
+imagen Docker optimizada para Java 21 y `docker-compose` con Spring Cloud Gateway.
+
 Cada carpeta empieza por un `00-README.md` con la agenda del día y continúa
 con un fichero por tema (`01-…md`, `02-…md`, …). Todos los temas siguen la
 misma estructura: problema → definición → *Bad* → *Good* → diagrama →

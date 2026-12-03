@@ -1,0 +1,74 @@
+# =============================================================================
+#  Sistema de pedidos: gateway + servicio hexagonal + monolito legacy
+#
+#    docker compose up --build -d
+#    curl http://localhost:8080/api/pedidos/...          -> pedidos-hexagonal
+#    curl http://localhost:8080/legacy/api/pedidos/...   -> pedidos-legacy
+#
+#  Explicación: docs/cierre-del-curso/04-docker-compose.md
+# =============================================================================
+
+name: pedidos
+
+# Configuración común a los tres servicios Java (ancla YAML + merge)
+x-java-service: &java-service
+  restart: unless-stopped
+  read_only: true                 # sistema de ficheros de solo lectura...
+  tmpfs:
+    - /tmp                        # ...salvo /tmp, que Tomcat necesita
+  security_opt:
+    - no-new-privileges:true
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M              # la JVM usa el 75 % para el heap (MaxRAMPercentage)
+  networks:
+    - backend
+  stop_grace_period: 30s          # da tiempo al apagado ordenado (server.shutdown=graceful)
+
+services:
+
+  gateway:
+    <<: *java-service
+    build:
+      context: ./gateway-pedidos
+    image: curso/gateway-pedidos:1.0
+    ports:
+      - "8080:8080"               # el ÚNICO puerto publicado al host
+    environment:
+      PEDIDOS_HEXAGONAL_URL: http://pedidos-hexagonal:8080
+      PEDIDOS_LEGACY_URL: http://pedidos-legacy:8080
+    depends_on:
+      pedidos-hexagonal:
+        condition: service_healthy
+      pedidos-legacy:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+
+  pedidos-hexagonal:
+    <<: *java-service
+    build:
+      context: ./pedidos-hexagonal
+    image: curso/pedidos-hexagonal:1.0
+    expose:
+      - "8080"                    # solo visible dentro de la red "backend"
+
+  pedidos-legacy:
+    <<: *java-service
+    build:
+      context: ./pedidos-legacy
+    image: curso/pedidos-legacy:1.0
+    expose:
+      - "8080"
+    environment:
+      PAGOS_URL: http://pasarela-pagos:9090     # no existe: confirmar devolverá error (defecto del legacy)
+      MAIL_HOST: smtp
+      PAGOS_API_KEY: ${PAGOS_API_KEY:-sk_test_legacy_123}   # en real: secrets, nunca en el YAML
+
+networks:
+  frontend:
+  backend:
+    internal: true                # sin salida a Internet ni acceso desde el host
