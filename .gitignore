@@ -102,3 +102,6 @@ $RECYCLE.BIN/
 *.bak
 *.swp
 *~
+
+# Plataforma de estudio: ficheros temporales de las herramientas de contenido
+plataforma/.tmp/

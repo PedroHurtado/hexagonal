@@ -1,0 +1,874 @@
+[
+  {
+    "texto": "La lógica de negocio no depende de nada. Todo lo demás depende de ella.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Módulo 1. Fundamentos",
+    "fuente": "docs/day-01/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "Cada patrón describe un problema que ocurre una y otra vez en nuestro entorno, y describe el núcleo de la solución a ese problema, de tal forma que puedas usar esa solución un millón de veces sin hacerlo nunca dos veces de la misma manera.",
+    "autor": "Christopher Alexander, A Pattern Language (1977)",
+    "dia": 1,
+    "tema": "Contexto histórico de los patrones",
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "mantra": false
+  },
+  {
+    "texto": "Program to an interface, not an implementation.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Contexto histórico de los patrones",
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "mantra": false
+  },
+  {
+    "texto": "Allow an application to equally be driven by users, programs, automated test or batch scripts, and to be developed and tested in isolation from its eventual run-time devices and databases.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Contexto histórico de los patrones",
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "mantra": false
+  },
+  {
+    "texto": "Source code dependencies can only point inwards.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Contexto histórico de los patrones",
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "mantra": false
+  },
+  {
+    "texto": "Las arquitecturas cambian de nombre; la pregunta es siempre la misma: ¿hacia dónde apuntan las dependencias?",
+    "autor": null,
+    "dia": 1,
+    "tema": "Contexto histórico de los patrones",
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "mantra": true
+  },
+  {
+    "texto": "Depend upon abstractions. Do not depend upon concretions.",
+    "autor": "Robert C. Martin, Agile Software Development (2002)",
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un módulo debe ser responsable ante uno, y solo un, actor.",
+    "autor": "R. C. Martin",
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": false
+  },
+  {
+    "texto": "Abierto a extensión, cerrado a modificación.",
+    "autor": "Bertrand Meyer (1988)",
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": false
+  },
+  {
+    "texto": "Los subtipos deben poder sustituir a sus tipos base sin alterar la corrección del programa.",
+    "autor": "Barbara Liskov (1987)",
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": false
+  },
+  {
+    "texto": "Los clientes no deben depender de métodos que no usan.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": false
+  },
+  {
+    "texto": "A. Los módulos de alto nivel no deben depender de módulos de bajo nivel. Ambos deben depender de abstracciones. B. Las abstracciones no deben depender de los detalles. Los detalles deben depender de las abstracciones.",
+    "autor": "Robert C. Martin",
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": false
+  },
+  {
+    "texto": "Inyectar dependencias es técnica; invertirlas es diseño. La interfaz es de quien la necesita, no de quien la implementa.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Principios de diseño clave",
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "mantra": true
+  },
+  {
+    "texto": "The database is a detail.",
+    "autor": "Robert C. Martin, Clean Architecture (2017)",
+    "dia": 1,
+    "tema": "El problema de la arquitectura en capas",
+    "fuente": "docs/day-01/03-el-problema-de-la-arquitectura-en-capas.md",
+    "mantra": false
+  },
+  {
+    "texto": "Si para probar un `if` de negocio necesitas Docker, tu negocio vive en el sitio equivocado.",
+    "autor": null,
+    "dia": 1,
+    "tema": "El problema de la arquitectura en capas",
+    "fuente": "docs/day-01/03-el-problema-de-la-arquitectura-en-capas.md",
+    "mantra": true
+  },
+  {
+    "texto": "Permitir que una aplicación sea conducida igualmente por usuarios, programas, tests automatizados o scripts batch, y que se desarrolle y pruebe aislada de sus eventuales dispositivos y bases de datos en tiempo de ejecución.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Introducción a la arquitectura hexagonal",
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "mantra": false
+  },
+  {
+    "texto": "As events arrive from the outside world at a port, a technology-specific adapter converts it into a usable procedure call or message and passes it to the application. The application is blissfully ignorant of the nature of the input device.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Introducción a la arquitectura hexagonal",
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "mantra": false
+  },
+  {
+    "texto": "La aplicación no sabe quién la llama ni a quién llama: solo conoce sus puertos.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Introducción a la arquitectura hexagonal",
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "mantra": true
+  },
+  {
+    "texto": "Make it work, make it right, make it fast.",
+    "autor": "Kent Beck",
+    "dia": 1,
+    "tema": "Primer ejemplo completo — `CrearPedido` de punta a punta",
+    "fuente": "docs/day-01/05-primer-ejemplo-completo.md",
+    "mantra": false
+  },
+  {
+    "texto": "Si puedes cambiar el adaptador sin tocar el caso de uso, has construido un hexágono. Si no, has construido carpetas.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Primer ejemplo completo — `CrearPedido` de punta a punta",
+    "fuente": "docs/day-01/05-primer-ejemplo-completo.md",
+    "mantra": true
+  },
+  {
+    "texto": "I hear and I forget. I see and I remember. I do and I understand.",
+    "autor": "Proverbio atribuido a Confucio",
+    "dia": 1,
+    "tema": "Ejercicios y repaso",
+    "fuente": "docs/day-01/06-ejercicios-dia-01.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un puerto nuevo, un adaptador nuevo, y el dominio sin tocar: así se sabe que el diseño aguanta.",
+    "autor": null,
+    "dia": 1,
+    "tema": "Ejercicios y repaso",
+    "fuente": "docs/day-01/06-ejercicios-dia-01.md",
+    "mantra": true
+  },
+  {
+    "texto": "El dominio no sabe que existe Spring. Los puertos hablan el idioma del negocio. Los servicios de aplicación orquestan; las reglas viven en el dominio.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Módulo 2. Anatomía del hexágono",
+    "fuente": "docs/day-02/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "The heart of software is its ability to solve domain-related problems for its user.",
+    "autor": "Eric Evans, Domain-Driven Design (2003)",
+    "dia": 2,
+    "tema": "Componentes internos del dominio",
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "mantra": false
+  },
+  {
+    "texto": "A small simple object, like money or a date range, whose equality isn't based on identity.",
+    "autor": "Martin Fowler, ValueObject",
+    "dia": 2,
+    "tema": "Componentes internos del dominio",
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "mantra": false
+  },
+  {
+    "texto": "An AGGREGATE is a cluster of associated objects that we treat as a unit for the purpose of data changes. [...] The root is the only member of the AGGREGATE that outside objects are allowed to hold references to.",
+    "autor": "Eric Evans",
+    "dia": 2,
+    "tema": "Componentes internos del dominio",
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "mantra": false
+  },
+  {
+    "texto": "Si un objeto puede estar en un estado inválido, algún día lo estará. Que el agregado no lo permita.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Componentes internos del dominio",
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "mantra": true
+  },
+  {
+    "texto": "Write tests. Not too many. Mostly integration.",
+    "autor": "Guillermo Rauch",
+    "dia": 2,
+    "tema": "Testing del modelo de dominio",
+    "fuente": "docs/day-02/02-testing-del-modelo-de-dominio.md",
+    "mantra": false
+  },
+  {
+    "texto": "Si para probar una regla de negocio necesitas arrancar Spring, la regla no está en el dominio.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Testing del modelo de dominio",
+    "fuente": "docs/day-02/02-testing-del-modelo-de-dominio.md",
+    "mantra": true
+  },
+  {
+    "texto": "The application communicates over 'ports' to external agencies. The word 'port' is supposed to evoke thoughts of 'ports' in an operating system, where any device that adheres to the protocols of a port can be plugged into it.",
+    "autor": "Alistair Cockburn, Hexagonal Architecture (2005)",
+    "dia": 2,
+    "tema": "Definición de puertos",
+    "fuente": "docs/day-02/03-definicion-de-puertos.md",
+    "mantra": false
+  },
+  {
+    "texto": "Clients should not be forced to depend upon interfaces that they do not use.",
+    "autor": "Robert C. Martin, Interface Segregation Principle",
+    "dia": 2,
+    "tema": "Definición de puertos",
+    "fuente": "docs/day-02/03-definicion-de-puertos.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un puerto dice QUÉ necesita el negocio. El CÓMO es asunto del adaptador.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Definición de puertos",
+    "fuente": "docs/day-02/03-definicion-de-puertos.md",
+    "mantra": true
+  },
+  {
+    "texto": "Los puertos de entrada dicen lo que la aplicación sabe hacer; los de salida, lo que necesita. Los dos los define el hexágono.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Clasificación de puertos",
+    "fuente": "docs/day-02/04-clasificacion-de-puertos.md",
+    "mantra": true
+  },
+  {
+    "texto": "The application layer is thin. It does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects.",
+    "autor": "Eric Evans, Domain-Driven Design (2003)",
+    "dia": 2,
+    "tema": "Servicios de aplicación",
+    "fuente": "docs/day-02/05-servicios-de-aplicacion.md",
+    "mantra": false
+  },
+  {
+    "texto": "El servicio de aplicación dice QUÉ pasa y en qué orden. El dominio decide SI puede pasar.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Servicios de aplicación",
+    "fuente": "docs/day-02/05-servicios-de-aplicacion.md",
+    "mantra": true
+  },
+  {
+    "texto": "Primero la regla en el dominio, luego el puerto que la expone, luego el servicio que la orquesta. Y un test en cada paso.",
+    "autor": null,
+    "dia": 2,
+    "tema": "Ejercicios y preguntas de repaso",
+    "fuente": "docs/day-02/06-ejercicios-dia-02.md",
+    "mantra": true
+  },
+  {
+    "texto": "El adaptador traduce, el puerto decide la frontera, el dominio decide el negocio. Si tu controlador piensa, alguien te ha robado una regla del dominio.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Módulo 3 (I). Comunicación y flujo de datos: adaptadores de entrada",
+    "fuente": "docs/day-03/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "Convert the interface of a class into another interface clients expect. Adapter lets classes work together that couldn't otherwise because of incompatible interfaces.",
+    "autor": "Gamma, Helm, Johnson, Vlissides, Design Patterns (1994)",
+    "dia": 3,
+    "tema": "Qué es un adaptador de entrada",
+    "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un adaptador de entrada traduce, delega y se calla. Si decide algo de negocio, ya no es un adaptador: es un dominio clandestino.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Qué es un adaptador de entrada",
+    "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md",
+    "mantra": true
+  },
+  {
+    "texto": "A REST API should spend almost all of its descriptive effort in defining the media type(s) used for representing resources.",
+    "autor": "Roy T. Fielding (2008)",
+    "dia": 3,
+    "tema": "Adaptador REST con Spring MVC",
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "mantra": false
+  },
+  {
+    "texto": "El DTO valida la forma, el dominio valida el fondo. El controlador solo pone la cara.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Adaptador REST con Spring MVC",
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "mantra": true
+  },
+  {
+    "texto": "A Data Transfer Object is one of those objects our mothers told us never to write.",
+    "autor": "Martin Fowler, Patterns of Enterprise Application Architecture (2002)",
+    "dia": 3,
+    "tema": "Mapeo y DTOs",
+    "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+    "mantra": false
+  },
+  {
+    "texto": "El dominio es para pensar, el DTO es para hablar. Quien los mezcla acaba pensando en JSON.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Mapeo y DTOs",
+    "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+    "mantra": true
+  },
+  {
+    "texto": "Errors should never pass silently. Unless explicitly silenced.",
+    "autor": "Tim Peters, The Zen of Python (2004)",
+    "dia": 3,
+    "tema": "Gestión de errores en el borde",
+    "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+    "mantra": false
+  },
+  {
+    "texto": "El dominio grita en su idioma; el adaptador traduce el grito a un código que el cliente entiende. Nunca al revés.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Gestión de errores en el borde",
+    "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+    "mantra": true
+  },
+  {
+    "texto": "Ports and adapters: the application is blissfully ignorant of the nature of the input device.",
+    "autor": "Alistair Cockburn, Hexagonal Architecture (2005)",
+    "dia": 3,
+    "tema": "Otros adaptadores de entrada",
+    "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un caso de uso, muchas puertas. Si para abrir una puerta nueva tienes que mover la casa, no tenías puertas: tenías paredes con agujeros.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Otros adaptadores de entrada",
+    "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+    "mantra": true
+  },
+  {
+    "texto": "Tell me and I forget. Teach me and I remember. Involve me and I learn.",
+    "autor": "Atribuida a Benjamin Franklin",
+    "dia": 3,
+    "tema": "Ejercicios y preguntas de repaso",
+    "fuente": "docs/day-03/06-ejercicios-dia-03.md",
+    "mantra": false
+  },
+  {
+    "texto": "Cada protocolo nuevo es un adaptador nuevo, nunca un dominio nuevo. Si el hexágono se mueve cuando llega un cliente, no era un hexágono.",
+    "autor": null,
+    "dia": 3,
+    "tema": "Ejercicios y preguntas de repaso",
+    "fuente": "docs/day-03/06-ejercicios-dia-03.md",
+    "mantra": true
+  },
+  {
+    "texto": "El hexágono dice lo que necesita; los adaptadores se lo consiguen. Nunca al revés.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Módulo 3 (II): Adaptadores de salida y gestión de dependencias",
+    "fuente": "docs/day-04/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "The application communicates over these ports with the outside world… For each external device there is an adapter that converts the API definition to the signals needed by that device and vice versa.",
+    "autor": "Alistair Cockburn, Hexagonal Architecture (2005)",
+    "dia": 4,
+    "tema": "Adaptadores de salida",
+    "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+    "mantra": false
+  },
+  {
+    "texto": "El puerto habla el idioma del negocio; el adaptador es el traductor jurado.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Adaptadores de salida",
+    "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+    "mantra": true
+  },
+  {
+    "texto": "La tabla puede cambiar sin que el pedido se entere, y el pedido puede cambiar sin que la tabla se rompa.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Adaptador de persistencia JPA",
+    "fuente": "docs/day-04/02-adaptador-de-persistencia-jpa.md",
+    "mantra": true
+  },
+  {
+    "texto": "Everything fails, all the time.",
+    "autor": "Werner Vogels, CTO de Amazon",
+    "dia": 4,
+    "tema": "Adaptador cliente HTTP (RestClient)",
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un rechazo es una respuesta; un timeout es una incógnita. No los confundas nunca.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Adaptador cliente HTTP (RestClient)",
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "mantra": true
+  },
+  {
+    "texto": "Make the change easy, then make the easy change.",
+    "autor": "Kent Beck",
+    "dia": 4,
+    "tema": "Adaptadores de notificación y mensajería",
+    "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un puerto, muchos adaptadores. El entorno elige el adaptador; el código nunca pregunta en qué entorno está.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Adaptadores de notificación y mensajería",
+    "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md",
+    "mantra": true
+  },
+  {
+    "texto": "The overriding rule that makes this architecture work is The Dependency Rule. This rule says that source code dependencies can only point inwards.",
+    "autor": "Robert C. Martin, The Clean Architecture (2012)",
+    "dia": 4,
+    "tema": "Gestión de dependencias",
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "mantra": false
+  },
+  {
+    "texto": "Una convención se olvida un viernes por la tarde; un error de compilación, no.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Gestión de dependencias",
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "mantra": true
+  },
+  {
+    "texto": "Architecture is about the important stuff. Whatever that is.",
+    "autor": "Ralph Johnson, citado por Martin Fowler",
+    "dia": 4,
+    "tema": "Verificar la arquitectura con ArchUnit",
+    "fuente": "docs/day-04/06-verificar-la-arquitectura-con-archunit.md",
+    "mantra": false
+  },
+  {
+    "texto": "Si la arquitectura no está en un test, es solo una opinión.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Verificar la arquitectura con ArchUnit",
+    "fuente": "docs/day-04/06-verificar-la-arquitectura-con-archunit.md",
+    "mantra": true
+  },
+  {
+    "texto": "Si puedes cambiar el adaptador sin tocar el caso de uso, y un test te lo demuestra, has entendido el día 4.",
+    "autor": null,
+    "dia": 4,
+    "tema": "Ejercicios y repaso",
+    "fuente": "docs/day-04/07-ejercicios-dia-04.md",
+    "mantra": true
+  },
+  {
+    "texto": "Legacy code is simply code without tests.",
+    "autor": "Michael Feathers, Working Effectively with Legacy Code (2004)",
+    "dia": 5,
+    "tema": "Módulo 4: Estrategias de testing en arquitecturas desacopladas",
+    "fuente": "docs/day-05/00-README.md",
+    "mantra": false
+  },
+  {
+    "texto": "Si no puedes probar tu dominio sin arrancar Spring, no tienes un hexágono: tienes un monolito con carpetas bonitas.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Módulo 4: Estrategias de testing en arquitecturas desacopladas",
+    "fuente": "docs/day-05/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "The test pyramid is a way of thinking about how different kinds of automated tests should be used to create a balanced portfolio.",
+    "autor": "Martin Fowler",
+    "dia": 5,
+    "tema": "Diseño de la estrategia de pruebas",
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "mantra": false
+  },
+  {
+    "texto": "El doble de test vive en el puerto. Si lo pones en otro sitio, estás probando tu imaginación, no tu sistema.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Diseño de la estrategia de pruebas",
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "mantra": true
+  },
+  {
+    "texto": "Tests are the first users of your code.",
+    "autor": "Kent Beck (paráfrasis habitual de Test-Driven Development: By Example, 2002)",
+    "dia": 5,
+    "tema": "Testing del dominio",
+    "fuente": "docs/day-05/02-testing-del-dominio.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un test de dominio que no entiende el negocio no protege al negocio. Nómbralo como lo diría el cliente.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Testing del dominio",
+    "fuente": "docs/day-05/02-testing-del-dominio.md",
+    "mantra": true
+  },
+  {
+    "texto": "Mock roles, not objects.",
+    "autor": "Steve Freeman, Nat Pryce, Tim Mackinnon y Joe Walnes (OOPSLA, 2004)",
+    "dia": 5,
+    "tema": "Testing de casos de uso",
+    "fuente": "docs/day-05/03-testing-de-casos-de-uso.md",
+    "mantra": false
+  },
+  {
+    "texto": "Un fake sin test de contrato es una mentira piadosa. Con contrato, es la mejor herramienta de tu suite.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Testing de casos de uso",
+    "fuente": "docs/day-05/03-testing-de-casos-de-uso.md",
+    "mantra": true
+  },
+  {
+    "texto": "Don't mock what you don't own.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Testing de infraestructura",
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "mantra": false
+  },
+  {
+    "texto": "El adaptador se prueba contra la tecnología real; el puerto, contra un doble. Nunca al revés.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Testing de infraestructura",
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "mantra": true
+  },
+  {
+    "texto": "Architecture is the decisions that you wish you could get right early in a project.",
+    "autor": "Ralph Johnson (citado por Martin Fowler, Who Needs an Architect?, 2003)",
+    "dia": 5,
+    "tema": "Validación completa",
+    "fuente": "docs/day-05/05-validacion-completa.md",
+    "mantra": false
+  },
+  {
+    "texto": "Pocos E2E que prueben que las piezas encajan, y ArchUnit para que nadie cambie la forma de las piezas.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Validación completa",
+    "fuente": "docs/day-05/05-validacion-completa.md",
+    "mantra": true
+  },
+  {
+    "texto": "Code without tests is broken by design.",
+    "autor": "Jacob Kaplan-Moss",
+    "dia": 5,
+    "tema": "Taller — La suite completa de `CancelarPedido`",
+    "fuente": "docs/day-05/06-ejercicios-dia-05.md",
+    "mantra": false
+  },
+  {
+    "texto": "Cada capa prueba lo suyo y confía en las demás. Una regla, un test, en el sitio más barato posible.",
+    "autor": null,
+    "dia": 5,
+    "tema": "Taller — La suite completa de `CancelarPedido`",
+    "fuente": "docs/day-05/06-ejercicios-dia-05.md",
+    "mantra": true
+  },
+  {
+    "texto": "El hexágono no hace desaparecer la base de datos, la transacción ni la red. Los pone en su sitio, para que cuando fallen —y fallarán— sepas exactamente dónde mirar.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Módulo 5. Casos de uso reales y patrones avanzados",
+    "fuente": "docs/day-06/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "Crear no es reconstituir, guardar es guardar el agregado entero, y la versión que importa es la que leyó el usuario.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Persistencia y bases de datos",
+    "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+    "mantra": true
+  },
+  {
+    "texto": "A Repository mediates between the domain and data mapping layers using a collection-like interface for accessing domain objects.",
+    "autor": "Martin Fowler, Patterns of Enterprise Application Architecture (2002)",
+    "dia": 6,
+    "tema": "Patrones de acceso a datos",
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "mantra": false
+  },
+  {
+    "texto": "Escribe por el dominio, lee por el camino más corto. El repositorio es una colección de agregados, no un volcado de la base de datos.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Patrones de acceso a datos",
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "mantra": true
+  },
+  {
+    "texto": "A Unit of Work keeps track of everything you do during a business transaction that can affect the database.",
+    "autor": "Martin Fowler, Patterns of Enterprise Application Architecture (2002)",
+    "dia": 6,
+    "tema": "Gestión de transacciones",
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "mantra": false
+  },
+  {
+    "texto": "La transacción abraza al caso de uso, no al repositorio. Corta, de un solo agregado, y sin nadie esperando a la red dentro.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Gestión de transacciones",
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "mantra": true
+  },
+  {
+    "texto": "Use a domain event to capture an occurrence of something that happened in the domain.",
+    "autor": "Vaughn Vernon, Implementing Domain-Driven Design (2013)",
+    "dia": 6,
+    "tema": "Eventos de dominio y consistencia",
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "mantra": false
+  },
+  {
+    "texto": "El evento se escribe donde se escribe el cambio, se publica cuando se puede y se consume como si llegara dos veces. Porque llegará.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Eventos de dominio y consistencia",
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "mantra": true
+  },
+  {
+    "texto": "La base de datos no puede deshacer el mundo. Cobra fuera de la transacción, apunta dentro, y que la misma clave viaje de punta a punta.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Caso real completo — pago de pedido",
+    "fuente": "docs/day-06/05-caso-real-completo-pago-de-pedido.md",
+    "mantra": true
+  },
+  {
+    "texto": "Si sabes dónde empieza y acaba cada transacción, qué evento sale de cada cambio y qué pasa cuando llega dos veces, ya no estás haciendo una demo: estás haciendo un sistema.",
+    "autor": null,
+    "dia": 6,
+    "tema": "Ejercicios y repaso",
+    "fuente": "docs/day-06/06-ejercicios-dia-06.md",
+    "mantra": true
+  },
+  {
+    "texto": "Hexagonal y Clean discuten hacia dónde apuntan las flechas; Vertical Slice discute por dónde se corta la tarta. Elige con criterio, no con camiseta.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Hexagonal vs Clean Architecture vs Vertical Slice (y arquitecturas modernas)",
+    "fuente": "docs/day-07/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "Nothing in an inner circle can know anything at all about something in an outer circle.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Clean Architecture",
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "mantra": false
+  },
+  {
+    "texto": "El flujo de control entra y sale; las dependencias solo entran.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Clean Architecture",
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "mantra": true
+  },
+  {
+    "texto": "Hexagonal y Clean no son rivales: son primas que comparten apellido — Inversión de Dependencias.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Hexagonal vs Clean (y Onion): familia, no rivales",
+    "fuente": "docs/day-07/02-hexagonal-vs-clean.md",
+    "mantra": true
+  },
+  {
+    "texto": "Minimize coupling between slices, and maximize coupling in a slice.",
+    "autor": "Jimmy Bogard, Vertical Slice Architecture (2018)",
+    "dia": 7,
+    "tema": "Vertical Slice Architecture (versión extrema: un fichero por feature)",
+    "fuente": "docs/day-07/03-vertical-slice-architecture.md",
+    "mantra": false
+  },
+  {
+    "texto": "Lo que cambia junto, vive junto. Y cuando se repite, se refactoriza hacia el dominio — no antes.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Vertical Slice Architecture (versión extrema: un fichero por feature)",
+    "fuente": "docs/day-07/03-vertical-slice-architecture.md",
+    "mantra": true
+  },
+  {
+    "texto": "Everything in software architecture is a trade-off.",
+    "autor": null,
+    "dia": 7,
+    "tema": "La comparativa — Hexagonal vs Clean vs Vertical Slice",
+    "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md",
+    "mantra": false
+  },
+  {
+    "texto": "El coste no desaparece: se mueve. Elige dónde quieres pagarlo.",
+    "autor": null,
+    "dia": 7,
+    "tema": "La comparativa — Hexagonal vs Clean vs Vertical Slice",
+    "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md",
+    "mantra": true
+  },
+  {
+    "texto": "…to be developed and tested in isolation from its eventual run-time devices and databases.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Aplicación en arquitecturas modernas",
+    "fuente": "docs/day-07/05-aplicacion-en-arquitecturas-modernas.md",
+    "mantra": false
+  },
+  {
+    "texto": "Microservicios, eventos o serverless deciden cuántas cajas hay. Hexagonal decide qué hay dentro de cada caja.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Aplicación en arquitecturas modernas",
+    "fuente": "docs/day-07/05-aplicacion-en-arquitecturas-modernas.md",
+    "mantra": true
+  },
+  {
+    "texto": "In theory, there is no difference between theory and practice. In practice, there is.",
+    "autor": "atribuida a varios autores (Yogi Berra, Jan van de Snepscheut",
+    "dia": 7,
+    "tema": "Ejercicios — CancelarPedido dos veces, y debate",
+    "fuente": "docs/day-07/06-ejercicios-dia-07.md",
+    "mantra": false
+  },
+  {
+    "texto": "No discutas qué arquitectura es mejor: implementa la misma feature en las dos, mide, cambia un requisito… y deja que hablen los números.",
+    "autor": null,
+    "dia": 7,
+    "tema": "Ejercicios — CancelarPedido dos veces, y debate",
+    "fuente": "docs/day-07/06-ejercicios-dia-07.md",
+    "mantra": true
+  },
+  {
+    "texto": "No reescribimos: estrangulamos. Un test, un paso, un commit — y el monolito se convierte en hexágono sin que el cliente se entere.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Proyecto final: \"Del monolito al hexágono\"",
+    "fuente": "docs/day-08/00-README.md",
+    "mantra": true
+  },
+  {
+    "texto": "To me, legacy code is simply code without tests.",
+    "autor": "Michael Feathers, Working Effectively with Legacy Code (2004)",
+    "dia": 8,
+    "tema": "Enunciado del proyecto final",
+    "fuente": "docs/day-08/01-enunciado-proyecto-final.md",
+    "mantra": false
+  },
+  {
+    "texto": "Antes de cambiar el código, entiende qué hace. Antes de entenderlo, escribe un test que lo diga.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Enunciado del proyecto final",
+    "fuente": "docs/day-08/01-enunciado-proyecto-final.md",
+    "mantra": true
+  },
+  {
+    "texto": "The most important reason to consider a strangler fig application over a cut-over rewrite is reduced risk.",
+    "autor": "Martin Fowler, Strangler Fig Application",
+    "dia": 8,
+    "tema": "Migración arquitectónica paso a paso",
+    "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+    "mantra": false
+  },
+  {
+    "texto": "El puerto que creas para migrar es el mismo que se queda para siempre: Branch by Abstraction y hexágono son la misma idea vista en el tiempo.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Migración arquitectónica paso a paso",
+    "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+    "mantra": true
+  },
+  {
+    "texto": "An evolutionary architecture supports guided, incremental change across multiple dimensions.",
+    "autor": "Neal Ford, Rebecca Parsons, Patrick Kua, Building Evolutionary Architectures",
+    "dia": 8,
+    "tema": "Después de migrar — el hexágono en arquitecturas modernas",
+    "fuente": "docs/day-08/03-aplicacion-en-arquitecturas-modernas.md",
+    "mantra": false
+  },
+  {
+    "texto": "Con el hexágono hecho, cada arquitectura moderna es solo un adaptador más: el dominio no se entera de que ahora vive en Kafka, en un módulo o en la nube.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Después de migrar — el hexágono en arquitecturas modernas",
+    "fuente": "docs/day-08/03-aplicacion-en-arquitecturas-modernas.md",
+    "mantra": true
+  },
+  {
+    "texto": "An architectural fitness function provides an objective integrity assessment of some architectural characteristic(s).",
+    "autor": "Neal Ford, Rebecca Parsons, Patrick Kua, Building Evolutionary Architectures",
+    "dia": 8,
+    "tema": "Evaluación del sistema",
+    "fuente": "docs/day-08/04-evaluacion-del-sistema.md",
+    "mantra": false
+  },
+  {
+    "texto": "Una regla de arquitectura que no está en el pipeline es una sugerencia. Y las sugerencias no sobreviven a un viernes con prisa.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Evaluación del sistema",
+    "fuente": "docs/day-08/04-evaluacion-del-sistema.md",
+    "mantra": true
+  },
+  {
+    "texto": "La solución de referencia es un espejo, no un molde: compara decisiones, no líneas de código.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Solución de referencia",
+    "fuente": "docs/day-08/05-solucion-de-referencia.md",
+    "mantra": true
+  },
+  {
+    "texto": "El negocio en el centro, la tecnología en los bordes, las reglas en el pipeline y las decisiones por escrito. Lo demás son detalles — y los detalles se cambian con un adaptador.",
+    "autor": null,
+    "dia": 8,
+    "tema": "Tips y cierre del curso",
+    "fuente": "docs/day-08/06-tips-y-cierre-del-curso.md",
+    "mantra": true
+  }
+]

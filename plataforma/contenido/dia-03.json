@@ -1,0 +1,1868 @@
+{
+  "dia": 3,
+  "titulo": "Adaptadores de entrada",
+  "subtitulo": "Cómo llega una petición HTTP, un mensaje Kafka, un cron o una línea de comandos hasta `Pedido.confirmar()` sin que el dominio se entere de qué protocolo hay fuera.",
+  "mantra": "El adaptador traduce, el puerto decide la frontera, el dominio decide el negocio. Si tu controlador piensa, alguien te ha robado una regla del dominio.",
+  "conceptos": [
+    {
+      "id": "d3-borde-izquierdo",
+      "titulo": "Los dos lados del hexágono",
+      "esencial": true,
+      "zona": "fuera",
+      "idea": "Los adaptadores de entrada **llaman** a los puertos de entrada; los de salida **implementan** los puertos de salida. En los dos lados la dependencia va del adaptador al puerto.",
+      "detalle": [
+        "Hoy toca el lado izquierdo, el que conduce la aplicación: HTTP, Kafka, un cron o una CLI. Cada protocolo tiene su adaptador de entrada, y todos llaman a los mismos puertos.",
+        "El código de hoy vive en `infrastructure.adapter.in`. `domain` no se toca: el dominio no se entera de que existe HTTP.",
+        "El adaptador pone a prueba el puerto. Si el controlador queda fino, el puerto estaba bien diseñado. Si engorda, el puerto se quedó corto."
+      ],
+      "ejemplo": {
+        "titulo": "Unos llaman, otros implementan",
+        "codigo": "PedidoController (REST) ──┐           ┌─► PedidoPersistenceAdapter\nKafkaListener           ──┤  ┌─────┐  │\nJob @Scheduled          ──┼─►│HEXÁG│──┼─► StripeLikePasarelaAdapter\nCLI                     ──┘  └─────┘  │\n                                      └─► EmailNotificadorAdapter\n\n adaptadores de entrada                 adaptadores de salida\n LLAMAN a puertos in                    IMPLEMENTAN puertos out"
+      },
+      "mantra": "El adaptador traduce, el puerto decide la frontera, el dominio decide el negocio.",
+      "fuente": "docs/day-03/00-README.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-adaptador-entrada",
+      "titulo": "Qué es un adaptador de entrada",
+      "esencial": true,
+      "zona": "entrada",
+      "idea": "Un adaptador de entrada recibe un estímulo en un protocolo, lo traduce a un comando o una consulta, invoca el puerto de entrada y traduce el resultado o la excepción de vuelta al protocolo.",
+      "detalle": [
+        "Es el patrón Adapter: el cliente habla un protocolo como HTTP y el hexágono ofrece `ConfirmarPedidoUseCase`. El adaptador recibe ese puerto por constructor y traduce las llamadas.",
+        "El puerto lo diseñamos nosotros; el protocolo no lo controlamos. Por eso el puerto habla lenguaje de negocio y nunca se acomoda a HTTP.",
+        "La aplicación no sabe quién la conduce: un navegador, un script batch o un test son intercambiables. Un test que llama al puerto de entrada es un adaptador más."
+      ],
+      "ejemplo": {
+        "titulo": "El adaptador que solo traduce",
+        "codigo": "@RestController\n@RequestMapping(\"/api/pedidos\")\nclass PedidoController {\n    private final ConfirmarPedidoUseCase confirmarPedido;  // el PUERTO\n\n    @PostMapping(\"/{id}/confirmacion\")\n    ResponseEntity<Void> confirmar(@PathVariable UUID id) {\n        var comando = new ConfirmarPedidoCommand(new PedidoId(id));\n        confirmarPedido.ejecutar(comando);          // traduce y delega\n        return ResponseEntity.noContent().build();  // traduce la salida\n    }\n}"
+      },
+      "mantra": "Un adaptador de entrada traduce, delega y se calla. Si decide algo de negocio, ya no es un adaptador: es un dominio clandestino.",
+      "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-reglas-adaptador",
+      "titulo": "Las reglas del adaptador de entrada",
+      "esencial": true,
+      "zona": "entrada",
+      "idea": "El adaptador de entrada depende solo de puertos de entrada, no contiene lógica de negocio y es fino. Un adaptador, un protocolo.",
+      "detalle": [
+        "Inyecta `ConfirmarPedidoUseCase`, nunca `ConfirmarPedidoService`. Con el puerto, al test le basta un doble. Con la clase concreta, tendría que construir el servicio con todas sus dependencias.",
+        "No inyecta el puerto de salida `PedidoRepository` ni un repositorio JPA. Un adaptador de entrada que habla con la persistencia se salta el caso de uso.",
+        "Sin negocio: ni `if` sobre estados ni cálculos de importes. Una regla, un sitio: el dominio. Si vive en el controlador, el listener de Kafka la duplicará o la olvidará."
+      ],
+      "ejemplo": {
+        "titulo": "Así no: el controlador que lo sabe todo",
+        "codigo": "@PostMapping(\"/{id}/confirmacion\")\npublic ResponseEntity<?> confirmar(@PathVariable UUID id) {\n    PedidoJpaEntity entity = jpaRepository.findById(id).orElseThrow();\n    if (entity.getLineas().isEmpty()) {           // regla de negocio\n        return ResponseEntity.badRequest().body(\"Pedido vacío\");\n    }\n    entity.setEstado(\"CONFIRMADO\");               // modelo anémico\n    jpaRepository.save(entity);                   // salta el hexágono\n    mailSender.send(crearEmail(entity));          // efecto secundario\n    return ResponseEntity.ok(entity);             // expone la entidad JPA\n}"
+      },
+      "trampa": "«Es solo un `if` pequeñito». Pregúntate: ¿la regla se aplicaría igual si el pedido llegara por Kafka? Si sí, es negocio y va al dominio. Si solo tiene sentido en HTTP, es del adaptador.",
+      "mantra": "Si tu controlador piensa, alguien te ha robado una regla del dominio.",
+      "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-forma-vs-significado",
+      "titulo": "Forma en el borde, significado en el dominio",
+      "esencial": true,
+      "zona": "entrada",
+      "idea": "El DTO valida la **forma**: presente, tipo, longitud, rango. El dominio valida el **significado**: las reglas de negocio, venga la orden por HTTP, por Kafka o desde un test.",
+      "detalle": [
+        "El dominio se protege solo, siempre. `new Cantidad(0)` lanza excepción venga de donde venga. Es la red de seguridad y nunca se puede omitir.",
+        "El borde valida para dar mejores errores, no para proteger al dominio. Bean Validation acumula todos los fallos por campo y devuelve un `400` útil antes de entrar al hexágono.",
+        "Repetir `> 0` en `AnadirLineaRequest` y en `Cantidad` no viola DRY. Son dos conocimientos distintos: el contrato de la API y la invariante de negocio."
+      ],
+      "ejemplo": {
+        "titulo": "La misma comprobación, dos conocimientos distintos",
+        "codigo": "// Borde: forma. Vive en adapter.in.web\npublic record AnadirLineaRequest(\n        @NotBlank String sku,\n        @NotNull @Positive Integer cantidad) { }\n\n// Dominio: invariante. Java puro, sin jakarta.validation\npublic record Cantidad(int valor) {\n    public Cantidad {\n        if (valor <= 0) throw new IllegalArgumentException(\n                \"La cantidad debe ser positiva: \" + valor);\n    }\n}"
+      },
+      "trampa": "Anotar el dominio con `record Cantidad(@Positive int valor)`. La anotación no se ejecuta sola: en un test, `new Cantidad(-3)` se crea sin fallar. Y el dominio pasa a depender de Jakarta.",
+      "mantra": "El DTO valida la forma, el dominio valida el fondo. El controlador solo pone la cara.",
+      "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-no-exponer-dominio",
+      "titulo": "Por qué la API no expone el dominio",
+      "esencial": true,
+      "zona": "entrada",
+      "idea": "Si el JSON es el agregado `Pedido`, el contrato público queda soldado al modelo de dominio. Cada refactor interno rompe a los clientes y cada necesidad de los clientes deforma el dominio.",
+      "detalle": [
+        "Como respuesta, `Pedido` deja ver detalles internos, como sus eventos de dominio pendientes. Para taparlos acabas poniendo `@JsonIgnore` en el agregado: Jackson invade el dominio.",
+        "Como cuerpo de la petición (`@RequestBody Pedido`), Jackson exige constructor vacío y setters. Adiós invariantes: el cliente puede mandar `\"estado\": \"PAGADO\"`.",
+        "Por eso conviven tres modelos, cada uno con su razón para cambiar: el DTO `PedidoResponse` cambia con la API, `Pedido` con el negocio y `PedidoJpaEntity` con el esquema de la base de datos."
+      ],
+      "mantra": "El dominio es para pensar, el DTO es para hablar. Quien los mezcla acaba pensando en JSON.",
+      "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-errores-borde",
+      "titulo": "Errores en el borde: del dominio al ProblemDetail",
+      "esencial": true,
+      "zona": "entrada",
+      "idea": "El dominio lanza excepciones propias que no saben nada de HTTP. Un único `@RestControllerAdvice` en `adapter.in.web` las traduce a un `ProblemDetail`, el JSON de error estándar, con su código de estado.",
+      "detalle": [
+        "Sin handler central acabas con un `try/catch` en cada endpoint, y cada uno responde con su formato y su código.",
+        "La tabla de códigos la fija el equipo: `400` forma, `404` no existe, `409` choca con el estado actual, `422` regla de negocio. ¿`409` o `422`? Debate eterno: lo que importa es decidirlo una vez y cumplirlo.",
+        "Un error inesperado se responde con un `500` que no cuenta nada: mensaje genérico al cliente y detalle completo al log."
+      ],
+      "ejemplo": {
+        "titulo": "La traducción vive en el adaptador web",
+        "codigo": "@RestControllerAdvice                      // paquete adapter.in.web\nclass GlobalExceptionHandler {\n\n    @ExceptionHandler(TransicionDeEstadoInvalidaException.class)\n    ProblemDetail transicionInvalida(\n            TransicionDeEstadoInvalidaException ex) {\n        return ProblemDetail.forStatusAndDetail(\n                HttpStatus.CONFLICT, ex.getMessage());   // 409\n    }\n}"
+      },
+      "trampa": "`@ResponseStatus(HttpStatus.NOT_FOUND)` sobre `PedidoNoEncontradoException`: cómodo, pero el dominio importa Spring Web. Y si mañana el adaptador es Kafka, ¿qué significa un 404?",
+      "mantra": "El dominio grita en su idioma; el adaptador traduce el grito a un código que el cliente entiende. Nunca al revés.",
+      "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-flujo-peticion",
+      "titulo": "El viaje de una petición",
+      "zona": "todo",
+      "idea": "`POST /api/pedidos/{id}/confirmacion` cruza adaptador, puerto de entrada, servicio de aplicación y dominio, y vuelve. Cada paso tiene un único dueño y las flechas de código fuente apuntan hacia dentro.",
+      "detalle": [
+        "El adaptador traduce la ida: valida la forma, convierte el dato de la URL en un `PedidoId` y construye el `ConfirmarPedidoCommand`.",
+        "`ConfirmarPedidoService` orquesta: busca el pedido, llama a `pedido.confirmar()`, guarda y publica el evento. Si se puede confirmar o no, solo lo contesta `Pedido.confirmar()`.",
+        "El adaptador traduce la vuelta: `204 No Content` si todo va bien, o un `409` si el dominio lanza `TransicionDeEstadoInvalidaException`."
+      ],
+      "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md"
+    },
+    {
+      "id": "d3-rest-casos-de-uso",
+      "titulo": "REST que expone casos de uso, no CRUD",
+      "zona": "entrada",
+      "idea": "Cada endpoint expone un caso de uso, no un CRUD. Confirmar es una transición de estado: se modela como `POST` sobre el sub-recurso `/confirmacion`, no como un `PUT` con el estado nuevo.",
+      "detalle": [
+        "Cada operación de negocio tiene su endpoint y su puerto: crear llama a `CrearPedidoUseCase`, confirmar a `ConfirmarPedidoUseCase` y consultar a `ConsultarPedidoQuery`.",
+        "Los códigos no mienten: `201` con `Location` al crear, `204` en una acción sin cuerpo y `404` si el pedido no existe.",
+        "Si tras confirmar el cliente necesita el pedido actualizado, el adaptador llama después a `ConsultarPedidoQuery`. El caso de uso no pasa a devolver `Pedido` solo por eso."
+      ],
+      "trampa": "El `PUT` genérico para confirmar: el cliente manda el pedido entero con `estado=CONFIRMADO`. Eso es CRUD sobre el agregado, y la transición se salta `Pedido.confirmar()`.",
+      "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md"
+    },
+    {
+      "id": "d3-mapeo",
+      "titulo": "Mapeo: en el adaptador y sin decisiones",
+      "zona": "entrada",
+      "idea": "El mapeo vive siempre en el adaptador y la flecha va hacia dentro: `PedidoResponse.desde(pedido)` sí; `pedido.toResponse()` no.",
+      "detalle": [
+        "A la ida, el DTO de la petición se convierte en un `Command` con value objects. A la vuelta, el dominio se convierte en un DTO plano para la respuesta.",
+        "Empieza mapeando a mano: en un hexágono bien cortado cada adaptador mapea pocos tipos. MapStruct compensa con muchos DTOs grandes y planos de nombres coincidentes.",
+        "Escribir el mapper es mecánico. Lo que hay que saber es dónde vive, hacia dónde depende y qué tiene prohibido."
+      ],
+      "trampa": "El mapper que toma decisiones: sumar el IVA o inventarse un estado «VACIO» al mapear. El IVA es negocio y va al dominio. El mapper copia y formatea; no calcula ni interpreta.",
+      "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-excepcion-o-resultado",
+      "titulo": "Guard o Result: excepción o resultado tipado",
+      "zona": "aplicacion",
+      "idea": "Guard: el dominio valida y lanza una excepción, que sube sin que nadie la capture hasta el adaptador. Result: el puerto devuelve un resultado tipado y el adaptador decide con un `switch`.",
+      "detalle": [
+        "En los dos enfoques el reparto es el mismo: el interior dice **qué** ha pasado en lenguaje de negocio y el adaptador decide **cómo** se cuenta en su protocolo.",
+        "Con Result el compilador obliga a tratar todos los casos, pero es más verboso. El curso usa excepciones de dominio: son lo idiomático en Spring.",
+        "En clase, Pedro lanza los errores con helpers como `Guard.notFound` y `Guard.conflict`, y su validador reúne todos los campos incorrectos en un solo `422`. Todo acaba en el mismo `@RestControllerAdvice`."
+      ],
+      "ejemplo": {
+        "titulo": "El resultado tipado no lleva nada de HTTP",
+        "codigo": "public sealed interface ResultadoConfirmacion {\n    record Confirmado(PedidoId id) implements ResultadoConfirmacion { }\n    record NoEncontrado(PedidoId id) implements ResultadoConfirmacion { }\n    record TransicionInvalida(EstadoPedido actual)\n            implements ResultadoConfirmacion { }\n}\n\n// En el controlador: un switch decide 204, 404 o 409"
+      },
+      "trampa": "Capturar `PedidoException` en el servicio «por si acaso» y devolver `false`. El booleano destruye la información que el adaptador necesita para elegir el código de respuesta.",
+      "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-muchas-puertas",
+      "titulo": "Un caso de uso, muchas puertas",
+      "zona": "entrada",
+      "idea": "Kafka, un job `@Scheduled` y una CLI son adaptadores de entrada nuevos que reutilizan los mismos puertos y comandos que el controlador REST. Ficheros de `domain` modificados: cero.",
+      "detalle": [
+        "Añadir canales sin tocar el núcleo es Open/Closed a escala de arquitectura. Lo hace posible la inversión de dependencias: los adaptadores dependen de los puertos, no al revés.",
+        "Cada protocolo trae su propio DTO. `PedidoSolicitadoMessage` cumple en Kafka el papel de `CrearPedidoRequest` en REST y vive en su adaptador.",
+        "Si el job necesita un dato que nadie ofrecía, se añade un puerto de entrada: `ListarBorradoresAbandonadosQuery`. El dominio y el adaptador web no se tocan."
+      ],
+      "trampa": "Lógica de negocio «porque viene de Kafka»: un 5 % de descuento en el listener si el mensaje es del marketplace. Es una regla de negocio: un campo `canal` en el comando y la regla en el dominio.",
+      "mantra": "Un caso de uso, muchas puertas. Si para abrir una puerta nueva tienes que mover la casa, no tenías puertas: tenías paredes con agujeros.",
+      "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+      "enClase": true
+    },
+    {
+      "id": "d3-errores-por-protocolo",
+      "titulo": "Misma excepción, distinta traducción",
+      "zona": "entrada",
+      "idea": "La excepción de dominio es una; su traducción depende de quién conduce. REST la convierte en un `ProblemDetail`, Kafka aparta el mensaje en el Dead Letter Topic (DLT) y una CLI devuelve un código de salida.",
+      "detalle": [
+        "La traducción del error vive en cada adaptador, nunca en el dominio: cada protocolo cuenta el fallo a su manera.",
+        "Kafka: el listener **no captura** excepciones. Las propaga y el `DefaultErrorHandler` decide: reintenta los fallos transitorios y manda los errores de negocio directos a la DLT.",
+        "Job planificado: captura `PedidoException` dentro del bucle, registra el fallo y sigue. Un pedido problemático no debe abortar el resto del lote."
+      ],
+      "trampa": "El listener que traga excepciones con `catch (Exception e) { log.error(...) }`: el contenedor da el mensaje por procesado, el offset avanza y el mensaje se pierde.",
+      "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md"
+    },
+    {
+      "id": "d3-caso-de-uso-que-falta",
+      "titulo": "El caso de uso que falta",
+      "zona": "aplicacion",
+      "idea": "Si un adaptador encadena varios casos de uso para atender una sola operación de negocio, esconde lógica de aplicación. La solución no es adelgazar el adaptador: es crear el puerto que falta.",
+      "detalle": [
+        "El listener de Kafka encadena dos casos de uso: crear el pedido y añadir cada línea. No es atómico: si la segunda línea falla por stock, queda un pedido a medias.",
+        "La solución es `RealizarPedidoUseCase`: un comando con el cliente y todas las líneas, y un servicio que guarda una sola vez. Todo o nada.",
+        "Con el puerto nuevo, el listener vuelve a ser traducción pura: un mensaje, un único comando. El controlador REST puede usar ese mismo puerto."
+      ],
+      "mantra": "Cada protocolo nuevo es un adaptador nuevo, nunca un dominio nuevo. Si el hexágono se mueve cuando llega un cliente, no era un hexágono.",
+      "fuente": "docs/day-03/06-ejercicios-dia-03.md"
+    },
+    {
+      "id": "d3-test-adaptadores",
+      "titulo": "Cómo se prueba un adaptador de entrada",
+      "zona": "entrada",
+      "idea": "Se prueba aislado del hexágono: el puerto de entrada se sustituye por un doble y se verifica **la traducción** en los dos sentidos. Las reglas de negocio son del test de dominio.",
+      "detalle": [
+        "El test hace tres preguntas: ¿la entrada invoca el puerto con el comando correcto? ¿La respuesta del puerto da la salida correcta? ¿La excepción de dominio da el error de protocolo correcto?",
+        "Para REST el estándar es `@WebMvcTest` con `MockMvc`: levanta solo la capa web y los puertos se aportan como mocks. Cubre URL, JSON, validación y códigos.",
+        "Listener, job y CLI son clases Java con un método: se prueban llamándolo directamente, sin broker ni Spring."
+      ],
+      "trampa": "Añadir un puerto al constructor del controlador y olvidar su mock en las clases `@WebMvcTest` de ese controlador: el contexto no arranca en ninguna.",
+      "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md"
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d3-e01",
+      "tema": "controlador-y-puerto-de-entrada",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-borde-izquierdo",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "¿Qué relación tiene un adaptador de entrada con su puerto de entrada, y un adaptador de salida con su puerto de salida?",
+      "opciones": [
+        {
+          "texto": "El de entrada lo llama; el de salida lo implementa",
+          "correcta": true,
+          "porque": "`PedidoController` invoca `ConfirmarPedidoUseCase`; `PedidoPersistenceAdapter` implementa `PedidoRepository`. En los dos casos la flecha va del adaptador al puerto."
+        },
+        {
+          "texto": "El de entrada lo implementa; el de salida lo llama",
+          "porque": "Es justo al revés: quien implementa el puerto de entrada es el servicio de aplicación, y quien llama al puerto de salida también es el servicio."
+        },
+        {
+          "texto": "Los dos implementan el puerto que les corresponde",
+          "porque": "Solo el de salida implementa. Si el controlador implementara el caso de uso, la lógica de aplicación viviría en el borde."
+        },
+        {
+          "texto": "Los dos llaman al puerto que les corresponde",
+          "porque": "Solo el de entrada llama. Al de salida lo llama la aplicación a través de la interfaz que él implementa."
+        }
+      ],
+      "explicacion": "Lado izquierdo: el adaptador **usa** el puerto de entrada, que implementa el servicio de aplicación. Lado derecho: el adaptador **implementa** el puerto de salida, que usa el servicio. La dirección de la dependencia es la misma en ambos: del adaptador hacia el puerto, hacia dentro."
+    },
+    {
+      "id": "d3-e02",
+      "tipo": "dependencia",
+      "concepto": "d3-borde-izquierdo",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "PedidoController"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "puerto-in",
+        "nombre": "ConfirmarPedidoUseCase"
+      },
+      "permitida": true,
+      "explicacion": "Es la dependencia que define a un adaptador de entrada: recibe el puerto por constructor y lo invoca. El controlador conoce el puerto; no sabe, ni le importa, qué clase lo implementa."
+    },
+    {
+      "id": "d3-e03",
+      "tipo": "dependencia",
+      "concepto": "d3-borde-izquierdo",
+      "dificultad": 2,
+      "origen": {
+        "zona": "puerto-in",
+        "nombre": "ConfirmarPedidoUseCase"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "adaptador-in",
+        "nombre": "PedidoController"
+      },
+      "permitida": false,
+      "explicacion": "Las flechas de código fuente apuntan hacia dentro: el puerto no conoce a quien lo conduce. Si conociera al controlador, ya no podrían usarlo por igual un listener de Kafka, un job o un test."
+    },
+    {
+      "id": "d3-e04",
+      "tipo": "ordenar",
+      "concepto": "d3-adaptador-entrada",
+      "dificultad": 1,
+      "enunciado": "Ordena lo que hace un adaptador de entrada desde que le llega un estímulo hasta que responde.",
+      "pasos": [
+        "Recibe un estímulo en un protocolo concreto: petición HTTP, mensaje, tick de reloj, argumentos de consola",
+        "Traduce el estímulo a un comando o una consulta del puerto de entrada",
+        "Invoca el puerto de entrada",
+        "Traduce el resultado o la excepción de vuelta al protocolo"
+      ],
+      "explicacion": "Recibir, traducir, invocar y traducir de vuelta. Es igual para REST, Kafka, un cron o una CLI: solo cambia el protocolo de los extremos. Si entre medias aparece una decisión de negocio, ya no es un adaptador."
+    },
+    {
+      "id": "d3-e05",
+      "tipo": "huecos",
+      "concepto": "d3-adaptador-entrada",
+      "dificultad": 1,
+      "enClase": true,
+      "enunciado": "Completa el adaptador REST que confirma un pedido.",
+      "codigo": "package com.curso.pedidos.{{1}};\n\n@RestController\n@RequestMapping(\"/api/pedidos\")\nclass PedidoController {\n\n    private final {{2}} confirmarPedido;\n\n    // constructor omitido: recibe la dependencia y la guarda\n\n    @PostMapping(\"/{id}/confirmacion\")\n    ResponseEntity<Void> confirmar(@PathVariable UUID id) {\n        confirmarPedido.ejecutar(new {{3}}(new PedidoId(id)));\n        return ResponseEntity.noContent().build();\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "infrastructure.adapter.in.web",
+          "distractores": [
+            "application.port.in",
+            "application.service",
+            "infrastructure.adapter.out.web"
+          ],
+          "porque": "El controlador es el adaptador de entrada del protocolo HTTP: vive en infraestructura, bajo `adapter.in`."
+        },
+        "2": {
+          "correcta": "ConfirmarPedidoUseCase",
+          "distractores": [
+            "ConfirmarPedidoService",
+            "PedidoRepository",
+            "PedidoJpaRepository"
+          ],
+          "porque": "Depende del puerto de entrada, no del servicio concreto ni de nada del lado de salida."
+        },
+        "3": {
+          "correcta": "ConfirmarPedidoCommand",
+          "distractores": [
+            "ConfirmarPedidoRequest",
+            "PedidoJpaEntity",
+            "PedidoResponse"
+          ],
+          "porque": "El adaptador traduce el dato del protocolo al comando que define el puerto."
+        }
+      },
+      "explicacion": "Un adaptador de entrada vive en `infrastructure.adapter.in.<protocolo>`, recibe por constructor el **puerto** de entrada y le pasa un comando en lenguaje de dominio. Tres líneas de trabajo real: traducir, delegar y responder."
+    },
+    {
+      "id": "d3-e06",
+      "tipo": "vf",
+      "concepto": "d3-adaptador-entrada",
+      "dificultad": 1,
+      "afirmacion": "Un test JUnit que llama directamente a `ConfirmarPedidoUseCase.ejecutar(...)` está actuando como un adaptador de entrada más.",
+      "respuesta": true,
+      "explicacion": "La aplicación debe poder ser conducida igual por usuarios, programas, tests automatizados o scripts batch (Cockburn). Un test que llama al puerto de entrada es un adaptador más: por eso los casos de uso se pueden probar sin HTTP y sin Spring."
+    },
+    {
+      "id": "d3-e07",
+      "tipo": "ordenar",
+      "concepto": "d3-flujo-peticion",
+      "dificultad": 2,
+      "enunciado": "Llega `POST /api/pedidos/{id}/confirmacion` para un pedido en `BORRADOR` con líneas. Ordena el viaje de la petición por el hexágono.",
+      "pasos": [
+        "Spring MVC enruta la petición a `PedidoController` y convierte el `{id}` de la URL en un `UUID`",
+        "El controlador construye un `ConfirmarPedidoCommand` con un `PedidoId`",
+        "El controlador invoca `ConfirmarPedidoUseCase.ejecutar(command)`",
+        "`ConfirmarPedidoService` carga el agregado con `PedidoRepository.buscarPorId`",
+        "`Pedido.confirmar()` comprueba sus invariantes y cambia el estado",
+        "El servicio guarda el pedido con `PedidoRepository.guardar`",
+        "El controlador responde `204 No Content`"
+      ],
+      "explicacion": "Protocolo → adaptador → puerto de entrada → servicio de aplicación → dominio, y vuelta. El adaptador traduce en los dos extremos, el servicio orquesta (buscar, llamar al dominio, guardar) y la única decisión de negocio la toma `Pedido.confirmar()`."
+    },
+    {
+      "id": "d3-e08",
+      "tipo": "clasificar",
+      "concepto": "d3-flujo-peticion",
+      "dificultad": 2,
+      "enunciado": "En el viaje de una petición REST, ¿a quién le corresponde cada paso?",
+      "categorias": [
+        {
+          "id": "adaptador",
+          "nombre": "Adaptador de entrada"
+        },
+        {
+          "id": "aplicacion",
+          "nombre": "Servicio de aplicación"
+        },
+        {
+          "id": "dominio",
+          "nombre": "Dominio"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Convertir el JSON del cuerpo en un objeto Java",
+          "categoria": "adaptador",
+          "porque": "Lo hace Jackson a través de Spring MVC: es puro protocolo."
+        },
+        {
+          "texto": "Comprobar que el campo `sku` del JSON no viene vacío",
+          "categoria": "adaptador",
+          "porque": "Validación de forma: Bean Validation sobre el DTO, antes de entrar al hexágono."
+        },
+        {
+          "texto": "Convertir el `String` de la URL en un `PedidoId`",
+          "categoria": "adaptador",
+          "porque": "Traducir tipos del protocolo a value objects es trabajo del adaptador o de su mapper."
+        },
+        {
+          "texto": "Cargar el pedido, pedirle que se confirme y guardarlo",
+          "categoria": "aplicacion",
+          "porque": "Eso es orquestar el caso de uso con los puertos de salida."
+        },
+        {
+          "texto": "Invocar el puerto `PublicadorDeEventos` después de guardar el pedido",
+          "categoria": "aplicacion",
+          "porque": "Coordinar los puertos de salida es orquestar. Publicar de verdad lo hará el adaptador de salida que implemente ese puerto."
+        },
+        {
+          "texto": "Decidir si un pedido `CANCELADO` se puede confirmar",
+          "categoria": "dominio",
+          "porque": "Es una transición de estado: la decide `Pedido.confirmar()`."
+        },
+        {
+          "texto": "Rechazar la confirmación de un pedido sin líneas",
+          "categoria": "dominio",
+          "porque": "Invariante del agregado, igual venga por HTTP, Kafka o un test."
+        },
+        {
+          "texto": "Convertir `TransicionDeEstadoInvalidaException` en un `409`",
+          "categoria": "adaptador",
+          "porque": "El dominio no sabe qué es un 409: lo traduce el `@RestControllerAdvice`."
+        }
+      ],
+      "explicacion": "Todo lo que habla de JSON, URL, formato o códigos HTTP es del adaptador. Orquestar con puertos de salida es del servicio de aplicación. Y cualquier «¿se puede?» de negocio es del dominio."
+    },
+    {
+      "id": "d3-e09",
+      "tipo": "vf",
+      "concepto": "d3-flujo-peticion",
+      "dificultad": 2,
+      "enClase": true,
+      "afirmacion": "Al atender `POST /api/pedidos/{id}/confirmacion`, lo correcto es que `ConfirmarPedidoService` compruebe con un `if` que el pedido está en `BORRADOR` antes de llamar a `pedido.confirmar()`.",
+      "respuesta": false,
+      "explicacion": "El servicio solo orquesta: busca, llama al dominio y guarda. La pregunta «¿se puede confirmar?» la contesta `Pedido.confirmar()`, que lanza `TransicionDeEstadoInvalidaException` si no toca. Repetir la regla en el servicio la duplica y saca lógica de negocio del agregado."
+    },
+    {
+      "id": "d3-e10",
+      "tema": "controlador-y-puerto-de-entrada",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-reglas-adaptador",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "¿De qué debe depender un adaptador de entrada como `PedidoController`?",
+      "opciones": [
+        {
+          "texto": "Del puerto de entrada `ConfirmarPedidoUseCase`",
+          "correcta": true,
+          "porque": "Es una interfaz en lenguaje de negocio: el controlador queda desacoplado de quién la implementa y en su test basta un doble."
+        },
+        {
+          "texto": "Del servicio concreto `ConfirmarPedidoService`",
+          "porque": "Acopla el controlador a una clase concreta: su test tendría que construir el servicio con todas sus dependencias."
+        },
+        {
+          "texto": "Del puerto de salida `PedidoRepository`",
+          "porque": "Se saltaría el caso de uso: el controlador acabaría orquestando y decidiendo por su cuenta."
+        },
+        {
+          "texto": "Del repositorio Spring Data `PedidoJpaRepository`",
+          "porque": "Es infraestructura del lado de salida. Un adaptador de entrada que habla con JPA se salta el hexágono entero."
+        }
+      ],
+      "explicacion": "Un adaptador de entrada depende solo de puertos de entrada (`XxxUseCase`, `XxxQuery`). Nunca del servicio concreto (acoplamiento y tests más pesados), ni de un puerto de salida, ni de otro adaptador (se saltaría el caso de uso)."
+    },
+    {
+      "id": "d3-e11",
+      "tipo": "cazar",
+      "concepto": "d3-reglas-adaptador",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "El negocio dice que una línea de pedido no puede superar las 50 unidades. Marca las líneas que no deberían estar en este método del controlador.",
+      "contexto": "infrastructure/adapter/in/web/PedidoController.java",
+      "codigo": "@PostMapping(\"/{id}/lineas\")\nResponseEntity<Void> anadirLinea(\n        @PathVariable UUID id,\n        @Valid @RequestBody AnadirLineaRequest request) {\n    if (request.cantidad() > 50) throw new ResponseStatusException(CONFLICT);\n    anadirLinea.ejecutar(new AnadirLineaPedidoCommand(\n            new PedidoId(id),\n            new ProductoId(request.sku()),\n            new Cantidad(request.cantidad())));\n    pedidoJpaRepository.actualizarFechaDeModificacion(id);\n    return ResponseEntity.noContent().build();\n}",
+      "culpables": [
+        {
+          "linea": 5,
+          "porque": "Es una regla de negocio: se aplicaría igual si la línea llegara por Kafka o por CSV. Va al dominio (`Cantidad` o `Pedido`), no al controlador."
+        },
+        {
+          "linea": 10,
+          "porque": "El adaptador de entrada habla con JPA directamente y se salta el hexágono. La persistencia es cosa del caso de uso, a través de un puerto de salida."
+        }
+      ],
+      "explicacion": "El controlador traduce y delega. La prueba para un `if`: ¿se aplicaría igual por Kafka o por CLI? Si sí, es negocio y va al dominio. Y la persistencia la hace el caso de uso por sus puertos de salida, nunca el adaptador de entrada."
+    },
+    {
+      "id": "d3-e12",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-reglas-adaptador",
+      "dificultad": 2,
+      "pregunta": "¿Cuál de estas comprobaciones es legítimo dejar en el adaptador REST en lugar de llevarla al dominio?",
+      "opciones": [
+        {
+          "texto": "El listado admite como máximo 100 pedidos por página",
+          "correcta": true,
+          "porque": "Solo tiene sentido en HTTP: es una protección del protocolo REST, no una regla del negocio de pedidos."
+        },
+        {
+          "texto": "Una línea admite como máximo 50 unidades de un producto",
+          "porque": "Se aplicaría igual por HTTP, Kafka o CSV: es negocio y va al dominio (`Cantidad` o `Pedido`)."
+        },
+        {
+          "texto": "No se pueden añadir líneas a un pedido ya confirmado",
+          "porque": "Es una invariante del agregado: vive en `Pedido.anadirLinea`, venga la orden de donde venga."
+        },
+        {
+          "texto": "No se puede cancelar un pedido que ya se ha enviado",
+          "porque": "Es una transición de estado: la protege `Pedido.cancelar()`. Puesta en el controlador, el job nocturno no la respetaría."
+        }
+      ],
+      "explicacion": "Pregunta clave: ¿esta regla se aplicaría igual si la orden llegara por Kafka o por CLI? Si sí, es negocio y va al dominio. Si solo tiene sentido en este protocolo (el tamaño de página), es del adaptador."
+    },
+    {
+      "id": "d3-e13",
+      "tipo": "clasificar",
+      "concepto": "d3-reglas-adaptador",
+      "dificultad": 3,
+      "enunciado": "Un controlador heredado hace todo esto en un solo método para añadir una línea. Al llevarlo al hexágono, ¿a qué pieza le toca la responsabilidad de cada línea?",
+      "categorias": [
+        {
+          "id": "adaptador",
+          "nombre": "Adaptador: traduce el protocolo"
+        },
+        {
+          "id": "servicio",
+          "nombre": "Servicio: orquesta con puertos de salida"
+        },
+        {
+          "id": "dominio",
+          "nombre": "Dominio: reglas y estado del agregado"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`UUID uuid = UUID.fromString(id);`",
+          "categoria": "adaptador",
+          "porque": "Conversión de protocolo: `@PathVariable UUID` la hace gratis."
+        },
+        {
+          "texto": "`PedidoJpaEntity p = repo.findById(uuid).orElseThrow();`",
+          "categoria": "servicio",
+          "porque": "Cargar el agregado es orquestar: lo pide el servicio por el puerto de salida `PedidoRepository`."
+        },
+        {
+          "texto": "`if (p.getEstado().equals(\"CONFIRMADO\")) throw new RuntimeException();`",
+          "categoria": "dominio",
+          "porque": "Invariante: no se añaden líneas a un pedido confirmado. Vive en `Pedido`."
+        },
+        {
+          "texto": "`int cantidad = (Integer) body.get(\"cantidad\");`",
+          "categoria": "adaptador",
+          "porque": "Extraer un dato del JSON: lo sustituye el DTO `AnadirLineaRequest`."
+        },
+        {
+          "texto": "`BigDecimal precio = catalogoRepo.precioDe(sku);`",
+          "categoria": "servicio",
+          "porque": "Consultar el precio es orquestar: lo pide el servicio por el puerto de salida `CatalogoProductos`."
+        },
+        {
+          "texto": "`p.getLineas().add(new LineaJpa(sku, cantidad, precio));`",
+          "categoria": "dominio",
+          "porque": "Cambiar la colección es cambiar el estado del agregado: lo hace `pedido.anadirLinea(...)`, aunque quien lo invoque sea el servicio."
+        },
+        {
+          "texto": "`repo.save(p);`",
+          "categoria": "servicio",
+          "porque": "Guardar con `pedidoRepository.guardar(pedido)` cierra la orquestación del servicio."
+        },
+        {
+          "texto": "`return p;` (decidir qué recibe el cliente como respuesta)",
+          "categoria": "adaptador",
+          "porque": "Decidir la respuesta es del adaptador, y nunca es la entidad: `204` o un DTO."
+        }
+      ],
+      "explicacion": "Pista útil: imagina que mañana la misma operación llega por Kafka. Lo que habría que repetir en el listener (reglas, carga, guardado) no es del adaptador: va al servicio y al dominio. En el controlador solo queda traducir la entrada y la salida."
+    },
+    {
+      "id": "d3-e14",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-rest-casos-de-uso",
+      "dificultad": 2,
+      "pregunta": "Para confirmar un pedido por REST se elige `POST /api/pedidos/{id}/confirmacion` y no un `PUT /api/pedidos/{id}` con `estado=CONFIRMADO` en el cuerpo. ¿Por qué?",
+      "opciones": [
+        {
+          "texto": "Porque confirmar es una transición que debe pasar por `Pedido.confirmar()`",
+          "correcta": true,
+          "porque": "El sub-recurso expresa la intención y lleva a un caso de uso. Con el `PUT` es el cliente quien fija el estado y la transición se salta las invariantes."
+        },
+        {
+          "texto": "Porque un `PUT` obligaría a devolver siempre el pedido completo en la respuesta",
+          "porque": "No hay tal obligación. El problema no es la respuesta, sino que el cliente dicta el estado nuevo."
+        },
+        {
+          "texto": "Porque en Spring MVC un `PUT` no puede terminar en un `204 No Content`",
+          "porque": "Sí puede. La razón no es técnica: es que un `PUT` genérico es CRUD sobre el agregado."
+        },
+        {
+          "texto": "Porque así el controlador puede validar el estado antes de guardarlo",
+          "porque": "El controlador no valida estados: eso sería una regla de negocio en el borde. La valida el agregado."
+        }
+      ],
+      "explicacion": "Una acción de negocio no es un CRUD. Modelarla como `POST` sobre un sub-recurso la conecta con su caso de uso (`ConfirmarPedidoUseCase`); el `PUT` con el estado nuevo convierte la API en CRUD sobre el agregado y deja las transiciones en manos del cliente."
+    },
+    {
+      "id": "d3-e15",
+      "tipo": "emparejar",
+      "concepto": "d3-rest-casos-de-uso",
+      "dificultad": 2,
+      "enunciado": "Un controlador «CRUD» de pedidos tiene estos síntomas. Une cada uno con lo que provoca.",
+      "pares": [
+        {
+          "izq": "`@RequestBody Pedido` (el agregado como cuerpo)",
+          "der": "Jackson exige constructor vacío y setters: adiós invariantes"
+        },
+        {
+          "izq": "`PUT` genérico con `estado=CONFIRMADO`",
+          "der": "La transición de estado no pasa por `Pedido.confirmar()`"
+        },
+        {
+          "izq": "El controlador inyecta `PedidoRepository`",
+          "der": "El borde usa un puerto de salida: se salta el servicio de aplicación"
+        },
+        {
+          "izq": "`200` (correcto) con cuerpo `null` si el pedido no existe",
+          "der": "El código HTTP miente: tocaba un `404` (no encontrado)"
+        },
+        {
+          "izq": "`clienteId` nulo sin validar en el borde",
+          "der": "El dominio lo rechaza con un `NullPointerException`: sale un `500` (error interno) en vez de un `400` (petición mal formada)"
+        }
+      ],
+      "explicacion": "Los cinco dolores del controlador CRUD: dominio usado como DTO, verbos genéricos que esquivan los métodos de negocio, puertos de salida en el borde, códigos HTTP que mienten y ausencia de validación de forma. Sin esa validación el dominio se sigue protegiendo, pero el cliente recibe un `500` en lugar de un `400` útil."
+    },
+    {
+      "id": "d3-e16",
+      "tipo": "test",
+      "concepto": "d3-rest-casos-de-uso",
+      "dificultad": 3,
+      "pregunta": "Tras confirmar, el front casi siempre necesita el pedido actualizado y pide que la respuesta lo incluya. ¿Qué encaja con el hexágono?",
+      "opciones": [
+        {
+          "texto": "Que el adaptador llame después a `ConsultarPedidoQuery`",
+          "correcta": true,
+          "porque": "Comando y luego consulta: dos llamadas legítimas al hexágono. El controlador devuelve `200` con `PedidoResponse` sin tocar el caso de uso."
+        },
+        {
+          "texto": "Que `ConfirmarPedidoUseCase` pase a devolver el agregado `Pedido`",
+          "porque": "Cambiar el puerto solo por comodidad de un cliente HTTP es dejar que el protocolo deforme la API del hexágono."
+        },
+        {
+          "texto": "Que el controlador relea el pedido con `PedidoRepository`",
+          "porque": "Un adaptador de entrada no usa puertos de salida: se saltaría la aplicación."
+        },
+        {
+          "texto": "Que `Pedido.confirmar()` devuelva ya montado el `PedidoResponse`",
+          "porque": "El dominio no conoce los DTOs del adaptador: la flecha iría hacia fuera."
+        }
+      ],
+      "explicacion": "Una necesidad de presentación se resuelve en el adaptador: tras el comando, una segunda llamada por el puerto de consulta. No es la trampa de orquestar casos de uso (no queda una operación de negocio a medias) y el caso de uso de confirmar no cambia su firma por un protocolo."
+    },
+    {
+      "id": "d3-e17",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-forma-vs-significado",
+      "dificultad": 1,
+      "pregunta": "`Cantidad` ya lanza una excepción si el valor no es positivo. ¿Para qué sirve entonces `@Positive` en el DTO `AnadirLineaRequest`?",
+      "opciones": [
+        {
+          "texto": "Para dar un `400` con los errores por campo antes de entrar al hexágono",
+          "correcta": true,
+          "porque": "El borde valida para dar mejores errores: Bean Validation acumula todos los fallos por campo; el dominio solo lanzaría el primero."
+        },
+        {
+          "texto": "Para proteger al dominio, que sin esa anotación quedaría expuesto a datos inválidos",
+          "porque": "El dominio se protege solo, siempre: `new Cantidad(0)` lanza excepción venga de donde venga."
+        },
+        {
+          "texto": "Para nada: es duplicación que viola DRY y lo correcto es quitarla",
+          "porque": "No es el mismo conocimiento: uno es el contrato de la API y otro la invariante de negocio. Hoy coinciden; mañana pueden cambiar por separado."
+        },
+        {
+          "texto": "Para que `Cantidad` pueda dejar de validar y quedarse como dato",
+          "porque": "La validación del borde es la que se puede omitir. La invariante del value object, nunca."
+        }
+      ],
+      "explicacion": "El DTO valida la forma para dar buenos errores (`400`, por campo, todos a la vez). El dominio valida el significado y es la red de seguridad que nunca se quita. Son dos conocimientos distintos que hoy coinciden."
+    },
+    {
+      "id": "d3-e18",
+      "tipo": "clasificar",
+      "concepto": "d3-forma-vs-significado",
+      "dificultad": 1,
+      "enunciado": "¿Qué comprueba el borde (forma) y qué protege el dominio (significado)?",
+      "categorias": [
+        {
+          "id": "forma",
+          "nombre": "Forma: el borde"
+        },
+        {
+          "id": "significado",
+          "nombre": "Significado: el dominio"
+        }
+      ],
+      "items": [
+        {
+          "texto": "El campo `sku` del JSON no puede venir vacío",
+          "categoria": "forma"
+        },
+        {
+          "texto": "`clienteId` es obligatorio en el cuerpo de la petición",
+          "categoria": "forma"
+        },
+        {
+          "texto": "El cuerpo de la petición tiene que ser JSON bien formado",
+          "categoria": "forma"
+        },
+        {
+          "texto": "El `{id}` de la URL tiene que tener formato de UUID",
+          "categoria": "forma"
+        },
+        {
+          "texto": "No se añaden líneas a un pedido confirmado",
+          "categoria": "significado"
+        },
+        {
+          "texto": "No se confirma un pedido sin líneas",
+          "categoria": "significado"
+        },
+        {
+          "texto": "No se cancela un pedido ya enviado",
+          "categoria": "significado"
+        },
+        {
+          "texto": "Todas las líneas de un pedido comparten moneda",
+          "categoria": "significado"
+        }
+      ],
+      "explicacion": "Forma: presente, tipo, longitud, formato. Depende del protocolo (un JSON puede traer `null` o cadenas larguísimas) y se comprueba antes de entrar al hexágono. Significado: reglas de negocio que valen igual por HTTP, Kafka o un test, y viven en el agregado o en el value object."
+    },
+    {
+      "id": "d3-e19",
+      "tipo": "vf",
+      "concepto": "d3-forma-vs-significado",
+      "dificultad": 2,
+      "afirmacion": "Si alguien olvida `@Valid` en el controlador y llega `\"cantidad\": -1`, el pedido acaba con una línea de cantidad negativa.",
+      "respuesta": false,
+      "explicacion": "El dominio es la red de seguridad: al construir el comando, `new Cantidad(-1)` lanza `IllegalArgumentException` y la petición no llega al caso de uso. Lo que se pierde sin `@Valid` es la calidad del error (todos los campos, con detalle), no la protección de la invariante."
+    },
+    {
+      "id": "d3-e20",
+      "tipo": "dependencia",
+      "concepto": "d3-forma-vs-significado",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Cantidad"
+      },
+      "relacion": "anota con",
+      "destino": {
+        "zona": "framework",
+        "nombre": "@Positive (jakarta.validation)"
+      },
+      "permitida": false,
+      "explicacion": "Anotar el dominio lo infecta: pasa a depender de Jakarta y, además, la anotación no se ejecuta sola (en un test, `new Cantidad(-3)` se crearía sin queja). La invariante va en el constructor compacto del `record`; las anotaciones de Bean Validation, en el DTO del adaptador. Un equipo puede aceptar anotar el dominio como decisión pragmática, pero a sabiendas: la regla de dependencia queda rota igual."
+    },
+    {
+      "id": "d3-e21",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-no-exponer-dominio",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "¿Cuál es el motivo de fondo para que `GET /api/pedidos/{id}` devuelva un `PedidoResponse` y no el agregado `Pedido`?",
+      "opciones": [
+        {
+          "texto": "El contrato de la API y el modelo de dominio cambian por motivos distintos",
+          "correcta": true,
+          "porque": "Si son la misma clase, cada refactor interno rompe a los clientes y cada petición de los clientes deforma el dominio."
+        },
+        {
+          "texto": "Jackson no puede serializar clases que no sean `record` ni JavaBeans con getters",
+          "porque": "Poder, puede (con mejor o peor forma). El problema no es técnico: es el acoplamiento entre contrato público y modelo interno."
+        },
+        {
+          "texto": "Un DTO plano se serializa bastante más rápido que un agregado con lógica",
+          "porque": "El rendimiento no es el argumento. Lo es que dos modelos con razones distintas para cambiar no deben ser la misma clase."
+        },
+        {
+          "texto": "El agregado solo puede cruzar el borde del hexágono como entidad JPA",
+          "porque": "La entidad JPA es el modelo de persistencia, otro modelo distinto. Exponerla sería aún peor: la tabla se vuelve contrato."
+        }
+      ],
+      "explicacion": "El dominio es para pensar y el DTO para hablar. Conviven tres modelos (API, dominio, persistencia), cada uno con su razón para cambiar. Mezclarlos suelda el contrato público al modelo interno, mete Jackson en el dominio y filtra detalles como los eventos pendientes."
+    },
+    {
+      "id": "d3-e22",
+      "tipo": "multi",
+      "concepto": "d3-no-exponer-dominio",
+      "dificultad": 3,
+      "pregunta": "El equipo renombra en el dominio el componente `Cantidad.valor` a `Cantidad.unidades`. El JSON de la API no debe cambiar. De esta lista, ¿qué hay que tocar?",
+      "opciones": [
+        {
+          "texto": "`Cantidad` (domain.model)",
+          "correcta": true,
+          "porque": "Es donde se hace el renombrado."
+        },
+        {
+          "texto": "`LineaPedidoResponse`, cuya factoría `desde` lee `linea.cantidad().valor()`",
+          "correcta": true,
+          "porque": "El mapeo es el único punto del adaptador que conoce el accesor: pasa a leer `unidades()` y sigue rellenando el mismo campo `cantidad` del JSON."
+        },
+        {
+          "texto": "`AnadirLineaRequest`, el DTO de entrada",
+          "porque": "Su campo `cantidad` forma parte del contrato de la API, que no cambia."
+        },
+        {
+          "texto": "`PedidoController`, que hace `new Cantidad(request.cantidad())`",
+          "porque": "Usa el constructor de `Cantidad`, que sigue recibiendo un entero, y el accesor `cantidad()` del DTO, que no cambia: no se entera del nombre interno."
+        },
+        {
+          "texto": "Los clientes que consumen el JSON de `GET /api/pedidos/{id}`",
+          "porque": "Ese es el beneficio de los DTOs: el contrato público no se mueve con un refactor interno."
+        },
+        {
+          "texto": "`GlobalExceptionHandler`",
+          "porque": "Traduce excepciones; no conoce los accesores de los value objects."
+        }
+      ],
+      "explicacion": "Con DTOs propios, un refactor del dominio se absorbe en la capa de mapeo del adaptador y el contrato público no se entera. Si la API devolviera el agregado tal cual, el mismo renombrado rompería a todos los clientes."
+    },
+    {
+      "id": "d3-e23",
+      "tipo": "cazar",
+      "concepto": "d3-no-exponer-dominio",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Para devolver `Pedido` directamente como JSON y aceptarlo como cuerpo de petición, alguien ha «preparado» el agregado. Marca las líneas que no deberían estar en el dominio.",
+      "contexto": "domain/model/Pedido.java",
+      "codigo": "package com.curso.pedidos.domain.model;\n\nimport com.fasterxml.jackson.annotation.JsonIgnore;\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class Pedido {\n\n    private final PedidoId id;\n    private EstadoPedido estado;\n    private final List<LineaPedido> lineas = new ArrayList<>();\n    @JsonIgnore\n    private final List<EventoDeDominio> eventos = new ArrayList<>();\n\n    // constructor privado y factoría crear(...) omitidos\n\n    public void setEstado(EstadoPedido estado) { this.estado = estado; }\n\n    public void confirmar() {\n        exigirEstado(EstadoPedido.BORRADOR);\n        if (lineas.isEmpty()) throw new PedidoException(\"Pedido vacío\");\n        estado = EstadoPedido.CONFIRMADO;\n        eventos.add(new PedidoConfirmado(id));\n    }\n}",
+      "culpables": [
+        {
+          "linea": 3,
+          "porque": "El dominio es Java puro: no importa Jackson. Con un DTO propio en el adaptador, este import no haría falta."
+        },
+        {
+          "linea": 12,
+          "porque": "Una anotación de serialización para esconder un detalle interno: es la API deformando el dominio."
+        },
+        {
+          "linea": 17,
+          "porque": "Un setter permite saltarse `confirmar()` y sus invariantes; y con `Pedido` como cuerpo de petición, el cliente puede mandar el estado que quiera (mass assignment)."
+        }
+      ],
+      "explicacion": "Exponer el agregado obliga a adaptarlo a Jackson: anotaciones para ocultar campos y setters para deserializar. El dominio queda infectado y sus invariantes, abiertas. La solución no es anotar mejor: es un DTO en el adaptador y mapear."
+    },
+    {
+      "id": "d3-e24",
+      "tipo": "clasificar",
+      "concepto": "d3-no-exponer-dominio",
+      "dificultad": 1,
+      "enunciado": "En el hexágono conviven varios modelos, cada uno con su razón para cambiar. ¿A cuál pertenece cada clase?",
+      "categorias": [
+        {
+          "id": "api",
+          "nombre": "Modelo de API (adapter.in.web)"
+        },
+        {
+          "id": "puerto",
+          "nombre": "Comando del puerto (port.in)"
+        },
+        {
+          "id": "dominio",
+          "nombre": "Modelo de dominio (domain.model)"
+        },
+        {
+          "id": "persistencia",
+          "nombre": "Persistencia (adapter.out)"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`CrearPedidoRequest`",
+          "categoria": "api",
+          "porque": "DTO de entrada HTTP: cambia cuando cambia la API."
+        },
+        {
+          "texto": "`PedidoResponse`",
+          "categoria": "api",
+          "porque": "DTO de salida HTTP: es el contrato público."
+        },
+        {
+          "texto": "`ImporteResponse`",
+          "categoria": "api",
+          "porque": "Es la forma en que la API cuenta un `Dinero`."
+        },
+        {
+          "texto": "`ConfirmarPedidoCommand`",
+          "categoria": "puerto",
+          "porque": "Es la entrada del caso de uso, en lenguaje de dominio y sin HTTP."
+        },
+        {
+          "texto": "`AnadirLineaPedidoCommand`",
+          "categoria": "puerto",
+          "porque": "Lleva value objects (`PedidoId`, `ProductoId`, `Cantidad`), no tipos del protocolo."
+        },
+        {
+          "texto": "`Pedido`",
+          "categoria": "dominio",
+          "porque": "El agregado: cambia cuando cambian las reglas de negocio."
+        },
+        {
+          "texto": "`Dinero`",
+          "categoria": "dominio",
+          "porque": "Value object del dominio."
+        },
+        {
+          "texto": "`LineaPedido`",
+          "categoria": "dominio",
+          "porque": "Parte del agregado `Pedido`."
+        },
+        {
+          "texto": "`PedidoJpaEntity`",
+          "categoria": "persistencia",
+          "porque": "Cambia cuando cambia el esquema de la base de datos."
+        }
+      ],
+      "explicacion": "DTO web → `Command` del puerto → dominio en la entrada; dominio → DTO en la salida; y dominio ↔ entidad JPA en el lado de la persistencia. Cada modelo cambia por un motivo: la API, el caso de uso, el negocio o el esquema."
+    },
+    {
+      "id": "d3-e25",
+      "tipo": "dependencia",
+      "concepto": "d3-mapeo",
+      "dificultad": 1,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "PedidoResponse"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "permitida": true,
+      "explicacion": "`PedidoResponse.desde(Pedido)` es correcto: el DTO del adaptador conoce el dominio y la flecha va hacia dentro. Es la estrategia de factoría estática en el propio DTO."
+    },
+    {
+      "id": "d3-e26",
+      "tipo": "dependencia",
+      "concepto": "d3-mapeo",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "adaptador-in",
+        "nombre": "PedidoResponse"
+      },
+      "permitida": false,
+      "explicacion": "`pedido.toResponse()` viola la regla de dependencias: el dominio pasaría a conocer el DTO de un adaptador concreto. El mapeo vive siempre en el adaptador; el dominio no sabe que existen DTOs."
+    },
+    {
+      "id": "d3-e27",
+      "tipo": "cazar",
+      "concepto": "d3-mapeo",
+      "dificultad": 3,
+      "enClase": true,
+      "enunciado": "Este mapper del adaptador web hace algo más que mapear. Marca las líneas en las que aplica una regla de negocio que debería vivir en el dominio.",
+      "contexto": "infrastructure/adapter/in/web/PedidoWebMapper.java",
+      "codigo": "final class PedidoWebMapper {\n\n    static PedidoResponse toResponse(Pedido p) {\n        String estado = p.lineas().isEmpty() ? \"VACIO\" : p.estado().name();\n        var total = p.total().importe().multiply(new BigDecimal(\"1.21\"));\n        int numeroDeLineas = p.lineas().size();\n        return new PedidoResponse(\n                p.id().valor(),\n                p.clienteId().valor(),\n                estado,\n                numeroDeLineas,\n                total,\n                p.total().moneda().getCurrencyCode());\n    }\n}",
+      "culpables": [
+        {
+          "linea": 4,
+          "porque": "Se inventa un estado que el dominio no tiene: está interpretando, no copiando. El estado lo dice `p.estado()`."
+        },
+        {
+          "linea": 5,
+          "porque": "El IVA es negocio: va al dominio (`CalculadoraDePrecios`). El mapper copia y formatea; no calcula importes."
+        }
+      ],
+      "explicacion": "Un mapper copia y formatea; no interpreta ni aplica reglas. Derivar `numeroDeLineas` de `lineas().size()` o aplanar un value object es presentación. Aplicar el IVA o inventarse un estado es negocio escondido en el borde: otro adaptador no lo aplicaría."
+    },
+    {
+      "id": "d3-e28",
+      "tipo": "multi",
+      "concepto": "d3-mapeo",
+      "dificultad": 2,
+      "pregunta": "El equipo de móvil pide que `PedidoResponse` incluya `numeroDeLineas` y que cada importe traiga además un texto ya formateado («31,00 €»). `ConsultarPedidoQuery` ya devuelve el pedido con sus líneas y su total. ¿Qué hace falta tocar?",
+      "opciones": [
+        {
+          "texto": "`PedidoResponse` (nuevo campo `numeroDeLineas`)",
+          "correcta": true,
+          "porque": "Es el contrato de la API el que crece."
+        },
+        {
+          "texto": "`ImporteResponse` (nuevo campo con el texto formateado)",
+          "correcta": true,
+          "porque": "El formato monetario es localización: cosa del borde."
+        },
+        {
+          "texto": "`PedidoWebMapper` o las factorías `desde` de los DTOs",
+          "correcta": true,
+          "porque": "Ahí se deriva `lineas().size()` y se formatea el importe."
+        },
+        {
+          "texto": "`Pedido`, con un nuevo método `numeroDeLineas()`",
+          "porque": "No hace falta: es derivable de `lineas().size()`. Una necesidad de presentación de un cliente no toca el agregado."
+        },
+        {
+          "texto": "`Dinero`, con un nuevo método `formateado()`",
+          "porque": "Formatear para un idioma concreto es presentación, no una regla del value object."
+        },
+        {
+          "texto": "`ConsultarPedidoQuery`, para que devuelva los datos nuevos",
+          "porque": "El puerto ya entrega las líneas y el total; el adaptador solo los presenta de otra forma."
+        }
+      ],
+      "explicacion": "Las necesidades de presentación de un cliente concreto se resuelven en el DTO y el mapper del adaptador. Si para contentar a un cliente sientes la necesidad de tocar `domain`, para y pregúntate por qué."
+    },
+    {
+      "id": "d3-e29",
+      "tipo": "test",
+      "concepto": "d3-mapeo",
+      "dificultad": 2,
+      "pregunta": "Según el criterio del curso, ¿cuándo compensa pasar del mapeo manual a MapStruct?",
+      "opciones": [
+        {
+          "texto": "Cuando hay muchos DTOs grandes y planos con nombres coincidentes",
+          "correcta": true,
+          "porque": "Ahí el mapeo es campo a campo y MapStruct ahorra código; siempre configurado para que un campo sin mapear rompa la compilación."
+        },
+        {
+          "texto": "Siempre: el mapeo manual es código repetitivo que no aporta valor",
+          "porque": "El curso recomienda empezar a mano: en un hexágono bien cortado cada adaptador mapea pocos tipos, y lo manual es explícito y depurable."
+        },
+        {
+          "texto": "Cuando el dominio usa value objects que validan en su constructor",
+          "porque": "Justo ahí lo manual es lo natural; con MapStruct hacen falta métodos `default` o expresiones y pierde su gracia."
+        },
+        {
+          "texto": "Cuando se quiere mapear por reflexión en ejecución, sin generar código",
+          "porque": "MapStruct genera código al compilar. Los mapeadores por reflexión (ModelMapper, `BeanUtils`) son los que el curso pide evitar."
+        }
+      ],
+      "explicacion": "Manual por defecto: explícito, sin dependencias y natural con value objects. MapStruct cuando el volumen de DTOs planos lo justifica. Y nunca mapeadores por reflexión en ejecución: fallan en silencio. En cualquier caso, el mapper es infraestructura: jamás en `domain` ni en `application`."
+    },
+    {
+      "id": "d3-e30",
+      "tipo": "huecos",
+      "concepto": "d3-mapeo",
+      "dificultad": 2,
+      "enunciado": "Completa el DTO de salida con su factoría de mapeo.",
+      "codigo": "package com.curso.pedidos.{{1}};\n\npublic record PedidoResponse(UUID id, String estado, ImporteResponse total) {\n\n    static PedidoResponse desde({{2}} pedido) {\n        return new PedidoResponse(\n                pedido.id().valor(),\n                pedido.estado().name(),\n                ImporteResponse.desde(pedido.{{3}}));\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "infrastructure.adapter.in.web",
+          "distractores": [
+            "domain.model",
+            "application.port.in",
+            "application.service"
+          ],
+          "porque": "El DTO es contrato de la API: vive en el adaptador web."
+        },
+        "2": {
+          "correcta": "Pedido",
+          "distractores": [
+            "PedidoJpaEntity",
+            "CrearPedidoRequest",
+            "ConfirmarPedidoCommand"
+          ],
+          "porque": "La salida mapea dominio → DTO. La entidad JPA es de otro adaptador y nunca llega aquí."
+        },
+        "3": {
+          "correcta": "total()",
+          "distractores": [
+            "lineas().get(0).subtotal()",
+            "total().multiplicar(IVA)"
+          ],
+          "porque": "El total lo calcula el agregado (`pedido.total()`); el mapper no navega por dentro ni aplica impuestos."
+        }
+      },
+      "explicacion": "Salida: dominio → DTO plano, en el adaptador. El DTO conoce el dominio (flecha hacia dentro), le pregunta lo que necesita por sus métodos de negocio (`pedido.total()`) y no calcula nada por su cuenta."
+    },
+    {
+      "id": "d3-e31",
+      "tema": "traducir-a-http",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-errores-borde",
+      "dificultad": 1,
+      "pregunta": "`Pedido.confirmar()` lanza `TransicionDeEstadoInvalidaException`. ¿Dónde se decide que el cliente REST recibe un `409 Conflict`?",
+      "opciones": [
+        {
+          "texto": "En el `@RestControllerAdvice` que tiene el adaptador web",
+          "correcta": true,
+          "porque": "`GlobalExceptionHandler` vive en `adapter.in.web` y es parte del adaptador REST: traduce la excepción de dominio al protocolo."
+        },
+        {
+          "texto": "En la propia excepción, anotada con `@ResponseStatus`",
+          "porque": "El dominio importaría Spring Web, y además daría semántica HTTP a algo que también llega por Kafka, CLI o GraphQL."
+        },
+        {
+          "texto": "En `ConfirmarPedidoService`, que relanza un error HTTP",
+          "porque": "`ResponseStatusException` es de Spring Web: solo es aceptable dentro del adaptador, no en `application`."
+        },
+        {
+          "texto": "En `Pedido.confirmar()`, que es quien detecta el problema",
+          "porque": "El dominio dice qué ha pasado en su idioma. No sabe qué es un 409."
+        }
+      ],
+      "explicacion": "El dominio grita en su idioma y el adaptador traduce el grito a su protocolo. En REST, un único `@RestControllerAdvice` mantiene la tabla excepción → código HTTP. Otro adaptador (Kafka, CLI) hará su propia traducción de la misma excepción."
+    },
+    {
+      "id": "d3-e32",
+      "tipo": "cazar",
+      "concepto": "d3-errores-borde",
+      "dificultad": 2,
+      "enunciado": "Este caso de uso quiere que el cliente reciba un `404` cuando el pedido no existe. Marca las líneas que rompen la arquitectura.",
+      "contexto": "application/service/ConfirmarPedidoService.java",
+      "codigo": "package com.curso.pedidos.application.service;\n\nimport static org.springframework.http.HttpStatus.NOT_FOUND;\n\nimport com.curso.pedidos.application.port.in.ConfirmarPedidoCommand;\nimport com.curso.pedidos.application.port.in.ConfirmarPedidoUseCase;\nimport com.curso.pedidos.application.port.out.PedidoRepository;\nimport com.curso.pedidos.domain.model.Pedido;\nimport org.springframework.web.server.ResponseStatusException;\n\npublic class ConfirmarPedidoService implements ConfirmarPedidoUseCase {\n\n    private final PedidoRepository pedidoRepository;\n\n    // constructor omitido\n\n    @Override\n    public void ejecutar(ConfirmarPedidoCommand command) {\n        Pedido pedido = pedidoRepository.buscarPorId(command.pedidoId())\n                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND));\n        pedido.confirmar();\n        pedidoRepository.guardar(pedido);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 3,
+          "porque": "`application` no depende de Spring Web: un caso de uso no sabe qué es un código HTTP."
+        },
+        {
+          "linea": 9,
+          "porque": "`ResponseStatusException` es de Spring Web. Solo es aceptable dentro del adaptador."
+        },
+        {
+          "linea": 20,
+          "porque": "Debe lanzar la excepción de dominio `PedidoNoEncontradoException`; el `404` lo decide el `@RestControllerAdvice`. Por Kafka, un 404 no significa nada."
+        }
+      ],
+      "explicacion": "El servicio de aplicación lanza excepciones de dominio (`PedidoNoEncontradoException`) y las deja subir. La traducción a `404` es del adaptador web. Si el caso de uso habla HTTP, ya no sirve igual para Kafka, el job o la CLI."
+    },
+    {
+      "id": "d3-e33",
+      "tipo": "test",
+      "concepto": "d3-errores-borde",
+      "dificultad": 2,
+      "pregunta": "`GET /api/pedidos/{id}` falla con un error inesperado cuyo mensaje es «Connection refused: db-prod-01:5432». ¿Qué debe recibir el cliente?",
+      "opciones": [
+        {
+          "texto": "Un `500` (error interno) con un mensaje genérico; el detalle va solo al log",
+          "correcta": true,
+          "porque": "El handler de `Exception` es la red de seguridad: registra el error completo y responde sin filtrar nada de la infraestructura."
+        },
+        {
+          "texto": "Un `500` (error interno) con el mensaje original, para facilitar el soporte",
+          "porque": "Eso filtra nombres de máquinas y puertos (a veces hasta SQL). El detalle es para el log, no para el cliente."
+        },
+        {
+          "texto": "Un `404` (no encontrado), porque a efectos prácticos el pedido no aparece",
+          "porque": "El pedido puede existir: lo que ha fallado es la infraestructura. Un código que miente confunde al cliente."
+        },
+        {
+          "texto": "Un `409` (conflicto), como cualquier otro fallo al procesar un pedido",
+          "porque": "`409` es para peticiones correctas que chocan con el estado del recurso; esto es un fallo interno."
+        }
+      ],
+      "explicacion": "El `500` no cuenta nada: mensaje genérico al cliente y detalle completo (con stacktrace) al log. Decidir qué se cuenta hacia fuera es responsabilidad del handler del adaptador; el test que demuestra que no se filtra información de infraestructura es de los más valiosos."
+    },
+    {
+      "id": "d3-e34",
+      "tipo": "dependencia",
+      "concepto": "d3-errores-borde",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "GlobalExceptionHandler"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "dominio",
+        "nombre": "TransicionDeEstadoInvalidaException"
+      },
+      "permitida": true,
+      "explicacion": "Para traducir una excepción de dominio, el adaptador tiene que conocerla: la flecha va hacia dentro y es correcta. Lo prohibido es lo contrario: que la excepción de dominio conozca HTTP (`@ResponseStatus`)."
+    },
+    {
+      "id": "d3-e35",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-excepcion-o-resultado",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "En `ConfirmarPedidoService` alguien escribe `try { pedido.confirmar(); } catch (PedidoException e) { return false; }`. ¿Qué se pierde con ese cambio?",
+      "opciones": [
+        {
+          "texto": "La información que necesita el adaptador para elegir el código de respuesta",
+          "correcta": true,
+          "porque": "Un `false` no dice si la transición era inválida o si falló otra regla de negocio: el adaptador ya no puede traducir bien."
+        },
+        {
+          "texto": "Nada importante: un booleano es más simple y el controlador devuelve `400`",
+          "porque": "Todos los errores quedarían aplastados en el mismo código, y el cliente no sabría qué ha pasado."
+        },
+        {
+          "texto": "La transacción: sin excepción el servicio no puede confirmar los cambios",
+          "porque": "No va de transacciones. Lo que se destruye es la información del error de negocio."
+        },
+        {
+          "texto": "El evento `PedidoConfirmado`, que el agregado solo registra al relanzar",
+          "porque": "El evento se registra cuando la confirmación tiene éxito; no depende de relanzar nada."
+        }
+      ],
+      "explicacion": "Las excepciones de dominio se dejan burbujear hasta el adaptador, que es quien las traduce. Convertirlas en un booleano por el camino destruye la información. Si no quieres excepciones, la alternativa es un resultado tipado, no un `boolean`."
+    },
+    {
+      "id": "d3-e36",
+      "tipo": "vf",
+      "concepto": "d3-excepcion-o-resultado",
+      "dificultad": 2,
+      "afirmacion": "Si el puerto devuelve un resultado tipado (`sealed interface ResultadoConfirmacion` con `Confirmado`, `NoEncontrado` y `TransicionInvalida`), es el servicio de aplicación quien asigna el código HTTP a cada caso.",
+      "respuesta": false,
+      "explicacion": "El reparto no cambia: el servicio dice **qué** ha pasado en lenguaje de negocio (`NoEncontrado`, `TransicionInvalida`) y el adaptador decide **cómo** se cuenta en su protocolo, con un `switch` sobre el resultado. El resultado tipado no lleva nada de HTTP dentro."
+    },
+    {
+      "id": "d3-e37",
+      "tipo": "test",
+      "concepto": "d3-excepcion-o-resultado",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "Frente a lanzar excepciones de dominio, ¿qué ventaja tiene que el puerto devuelva un resultado tipado con `sealed interface`?",
+      "opciones": [
+        {
+          "texto": "El compilador obliga a tratar todos los casos",
+          "correcta": true,
+          "porque": "Con un `switch` sobre un tipo sellado, olvidarse de un caso no compila."
+        },
+        {
+          "texto": "Requiere menos código que las excepciones",
+          "porque": "Al revés: el propio material señala que es más verboso."
+        },
+        {
+          "texto": "El dominio puede incluir ya el código HTTP",
+          "porque": "Ni con excepciones ni con resultados: el protocolo lo decide el adaptador."
+        },
+        {
+          "texto": "Deja de hacer falta traducir en cada adaptador",
+          "porque": "Cada adaptador sigue traduciendo cada caso a su protocolo."
+        }
+      ],
+      "explicacion": "Dos formas de comunicar un fallo de negocio: validar y lanzar una excepción sin cambiar el estado (patrón Guard: lo idiomático en Spring y lo que usa el curso) o devolver un resultado tipado (patrón Result). El resultado obliga a tratar todos los casos en compilación, a cambio de más verbosidad."
+    },
+    {
+      "id": "d3-e38",
+      "tema": "nuevo-adaptador-de-entrada",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-muchas-puertas",
+      "dificultad": 1,
+      "pregunta": "Se añaden un listener de Kafka, un job `@Scheduled` y una CLI que reutilizan casos de uso que ya existían. ¿Qué hay que modificar en `domain`?",
+      "opciones": [
+        {
+          "texto": "Nada: los adaptadores nuevos solo conocen puertos de entrada",
+          "correcta": true,
+          "porque": "Dependen de los puertos de entrada que ya había; el núcleo no se entera de que hay canales nuevos."
+        },
+        {
+          "texto": "`Pedido`, para registrar por qué canal ha llegado cada pedido",
+          "porque": "El agregado no sabe de canales. Si el canal importara al negocio, viajaría como dato en el comando."
+        },
+        {
+          "texto": "Las excepciones, para darles la traducción de cada protocolo",
+          "porque": "La traducción de errores vive en cada adaptador, no en las excepciones de dominio."
+        },
+        {
+          "texto": "Los value objects, para que acepten los tipos de cada protocolo",
+          "porque": "Convertir un `String` o un campo de JSON en un value object es trabajo de cada adaptador; el dominio no se acomoda al protocolo."
+        }
+      ],
+      "explicacion": "Open/Closed a escala de arquitectura: abierta a nuevos canales de entrada, cerrada a modificar el núcleo. Lo hace posible la inversión de dependencias: los adaptadores dependen de los puertos, no al revés."
+    },
+    {
+      "id": "d3-e39",
+      "tipo": "multi",
+      "concepto": "d3-muchas-puertas",
+      "dificultad": 3,
+      "pregunta": "Requisito nuevo: cada noche hay que cancelar los pedidos en `BORRADOR` con más de 7 días (la antigüedad se trata como un parámetro operativo configurable). Cancelar ya es un caso de uso; listar los borradores antiguos, no. De esta lista, ¿qué hay que crear o modificar?",
+      "opciones": [
+        {
+          "texto": "Un puerto de entrada `ListarBorradoresAbandonadosQuery` en `application.port.in`",
+          "correcta": true,
+          "porque": "El job necesita un dato que el hexágono aún no ofrecía: se pide por un puerto nuevo, sin Spring."
+        },
+        {
+          "texto": "Un servicio de aplicación que implemente esa consulta",
+          "correcta": true,
+          "porque": "Alguien tiene que implementar el puerto nuevo dentro del hexágono."
+        },
+        {
+          "texto": "`CancelarBorradoresAbandonadosJob` en `adapter.in.scheduler`",
+          "correcta": true,
+          "porque": "El adaptador nuevo: traduce el tick del reloj en una consulta y N comandos de cancelación."
+        },
+        {
+          "texto": "`BeanConfiguration`, donde se cablean los servicios",
+          "correcta": true,
+          "porque": "El cableado vive en `infrastructure.config`: hay que dar de alta como bean el servicio de la nueva consulta."
+        },
+        {
+          "texto": "`CancelarPedidoService`, para que acepte una lista de ids",
+          "porque": "Se reutiliza tal cual: el job lo invoca una vez por pedido a través de `CancelarPedidoUseCase`."
+        },
+        {
+          "texto": "`Pedido`, con un método `estaAbandonado()` para el job",
+          "porque": "Tratada la antigüedad como parámetro operativo del job, `domain` queda con cero cambios. Si cambiara por campaña comercial, sería negocio y sí merecería vivir en el dominio."
+        },
+        {
+          "texto": "`PedidoController`, para exponer la cancelación masiva",
+          "porque": "Nadie ha pedido un endpoint: el disparador es el reloj, no HTTP."
+        }
+      ],
+      "explicacion": "El inventario al añadir un canal: el adaptador nuevo y, como mucho, un puerto de entrada nuevo con su servicio y su alta en `BeanConfiguration`. `domain`, el caso de uso de cancelar y el adaptador web no se tocan."
+    },
+    {
+      "id": "d3-e40",
+      "tipo": "clasificar",
+      "concepto": "d3-muchas-puertas",
+      "dificultad": 2,
+      "enunciado": "Tras añadir Kafka, el job nocturno y la CLI, ¿en qué paquete vive cada pieza?",
+      "categorias": [
+        {
+          "id": "web",
+          "nombre": "adapter.in.web"
+        },
+        {
+          "id": "messaging",
+          "nombre": "adapter.in.messaging"
+        },
+        {
+          "id": "scheduler",
+          "nombre": "adapter.in.scheduler"
+        },
+        {
+          "id": "cli",
+          "nombre": "adapter.in.cli"
+        },
+        {
+          "id": "port-in",
+          "nombre": "application.port.in"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`PedidoSolicitadoKafkaListener`",
+          "categoria": "messaging",
+          "porque": "El adaptador de entrada del protocolo Kafka."
+        },
+        {
+          "texto": "`PedidoSolicitadoMessage`: el mensaje tal como llega por Kafka",
+          "categoria": "messaging",
+          "porque": "Es el DTO de la mensajería: contrato del protocolo, no dominio."
+        },
+        {
+          "texto": "`KafkaErrorHandlingConfig` (reintentos y DLT del listener)",
+          "categoria": "messaging",
+          "porque": "La política de errores de Kafka es la traducción de errores de ese adaptador: vive con él."
+        },
+        {
+          "texto": "`CancelarBorradoresAbandonadosJob`: se lanza cada noche con `@Scheduled`",
+          "categoria": "scheduler",
+          "porque": "El adaptador cuyo disparador es el reloj."
+        },
+        {
+          "texto": "`ListarBorradoresAbandonadosQuery`: la interfaz que el job invoca para pedir los borradores viejos",
+          "categoria": "port-in",
+          "porque": "Es un puerto de entrada: lo usa el job, pero pertenece al hexágono."
+        },
+        {
+          "texto": "`CancelarPedidoCommand`: el `record` con el que cualquier canal pide cancelar",
+          "categoria": "port-in",
+          "porque": "El comando forma parte del contrato del puerto de entrada."
+        },
+        {
+          "texto": "`ImportarPedidoCliRunner`: lee los argumentos de la consola",
+          "categoria": "cli",
+          "porque": "Traduce los argumentos de consola a comandos."
+        },
+        {
+          "texto": "`GlobalExceptionHandler`: el `@RestControllerAdvice` que convierte excepciones en respuestas HTTP",
+          "categoria": "web",
+          "porque": "Traduce errores a HTTP: es parte del adaptador REST."
+        },
+        {
+          "texto": "`CrearPedidoRequest`: el JSON del `POST /api/pedidos`",
+          "categoria": "web",
+          "porque": "DTO de entrada de la API REST."
+        }
+      ],
+      "explicacion": "Un adaptador = un protocolo = un paquete bajo `infrastructure.adapter.in`. Cada uno trae su DTO y su traducción de errores. Lo que comparten todos (puertos y comandos) vive dentro, en `application.port.in`."
+    },
+    {
+      "id": "d3-e41",
+      "tipo": "dependencia",
+      "concepto": "d3-muchas-puertas",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "CancelarBorradoresAbandonadosJob"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoJpaRepository"
+      },
+      "permitida": false,
+      "explicacion": "Los adaptadores no se conocen entre sí. Aunque «solo sea un job», si lee la base de datos directamente se salta los casos de uso y las reglas de `Pedido.cancelar()`. El job pide los ids por un puerto de entrada y cancela con `CancelarPedidoUseCase`."
+    },
+    {
+      "id": "d3-e42",
+      "tipo": "cazar",
+      "concepto": "d3-muchas-puertas",
+      "dificultad": 3,
+      "enunciado": "Los pedidos del marketplace llegan por Kafka y negocio quiere aplicarles un 5 % de descuento. Marca las líneas que no deberían estar en este listener, incluida la dependencia que sobra.",
+      "contexto": "infrastructure/adapter/in/messaging/PedidoSolicitadoKafkaListener.java",
+      "codigo": "@Component\nclass PedidoSolicitadoKafkaListener {\n\n    private final RealizarPedidoUseCase realizarPedido;\n    private final PedidoRepository pedidoRepository;\n\n    // constructor omitido\n\n    @KafkaListener(topics = \"pedidos.solicitados\")\n    void onPedidoSolicitado(PedidoSolicitadoMessage mensaje) {\n        var comando = PedidoSolicitadoMapper.toCommand(mensaje);\n        PedidoId id = realizarPedido.ejecutar(comando);\n        Pedido pedido = pedidoRepository.buscarPorId(id).orElseThrow();\n        if (\"MARKETPLACE\".equals(mensaje.canal())) pedido.aplicarDescuento(5);\n        pedidoRepository.guardar(pedido);\n        log.info(\"Pedido {} creado desde Kafka\", id.valor());\n    }\n}",
+      "culpables": [
+        {
+          "linea": 5,
+          "porque": "Un adaptador de entrada no inyecta puertos de salida: su única vía al hexágono son los puertos de entrada."
+        },
+        {
+          "linea": 13,
+          "porque": "Carga el agregado por su cuenta, saltándose el caso de uso: está orquestando en el borde."
+        },
+        {
+          "linea": 14,
+          "porque": "Regla de negocio «porque viene de Kafka». El canal debe viajar como dato en el comando y la regla vivir en el dominio."
+        },
+        {
+          "linea": 15,
+          "porque": "Persistir es cosa del servicio de aplicación, dentro de su caso de uso. Aquí queda fuera de él."
+        }
+      ],
+      "explicacion": "Un listener traduce el mensaje a un comando e invoca el puerto. Si una regla depende del canal, el canal es un dato más del comando (`canal`) y la regla se aplica en el dominio: así vale también para REST, CSV o lo que llegue mañana."
+    },
+    {
+      "id": "d3-e43",
+      "tipo": "emparejar",
+      "concepto": "d3-errores-por-protocolo",
+      "dificultad": 1,
+      "enunciado": "La misma excepción de dominio (por ejemplo, `TransicionDeEstadoInvalidaException`) se traduce distinto según quién conduce. Une cada adaptador con lo que hace con ella.",
+      "pares": [
+        {
+          "izq": "REST (`PedidoController`)",
+          "der": "`@RestControllerAdvice` que devuelve un `ProblemDetail` con su código HTTP"
+        },
+        {
+          "izq": "Kafka (listener)",
+          "der": "`DefaultErrorHandler`: sin reintentos, directa al Dead Letter Topic"
+        },
+        {
+          "izq": "Job `@Scheduled` (lote nocturno)",
+          "der": "Registrar el fallo en el log y seguir con el siguiente pedido"
+        },
+        {
+          "izq": "CLI (`CommandLineRunner`)",
+          "der": "El proceso termina con un código de salida distinto de 0"
+        },
+        {
+          "izq": "GraphQL",
+          "der": "Respuesta `200` con el error dentro del array `errors`"
+        }
+      ],
+      "explicacion": "Misma excepción de dominio, semántica distinta según el protocolo. En Kafka un error de negocio no se reintenta (no se arregla solo): los reintentos son para fallos transitorios de infraestructura. Por eso la traducción vive en cada adaptador y nunca en el dominio: una excepción anotada con `@ResponseStatus` no sabría qué decirle a Kafka."
+    },
+    {
+      "id": "d3-e44",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-errores-por-protocolo",
+      "dificultad": 2,
+      "pregunta": "Un listener de Kafka envuelve la llamada al caso de uso en `catch (Exception e) { log.error(...); }`. ¿Qué pasa con un mensaje que falla?",
+      "opciones": [
+        {
+          "texto": "Se da por procesado, el offset avanza y el mensaje se pierde",
+          "correcta": true,
+          "porque": "Para el contenedor, el método terminó bien. Hay que propagar la excepción y dejar que decida el error handler."
+        },
+        {
+          "texto": "Kafka lo vuelve a entregar una y otra vez hasta que el caso de uso funcione",
+          "porque": "Solo se reintenta si la excepción sale del listener: quien reintenta es el error handler del contenedor, y aquí no se entera."
+        },
+        {
+          "texto": "Acaba en el Dead Letter Topic, que recoge todo lo que falla",
+          "porque": "A la DLT lo envía el error handler al agotar reintentos, y para eso la excepción tiene que llegarle."
+        },
+        {
+          "texto": "Lo recoge el `@RestControllerAdvice`, que responde un `500`",
+          "porque": "Ese handler es del adaptador REST. En mensajería no hay respuesta HTTP."
+        }
+      ],
+      "explicacion": "El listener no captura excepciones: las propaga para que el `DefaultErrorHandler` reintente o mande el mensaje a la DLT. Tragárselas en un `catch` es perder mensajes en silencio."
+    },
+    {
+      "id": "d3-e45",
+      "tipo": "ordenar",
+      "concepto": "d3-errores-por-protocolo",
+      "dificultad": 2,
+      "enunciado": "El listener de Kafka está bien escrito y su error handler configurado. Llega un mensaje mientras la base de datos está caída, y no se recupera. Ordena lo que ocurre.",
+      "pasos": [
+        "El caso de uso falla al intentar guardar el pedido",
+        "El listener no captura la excepción: la deja subir al contenedor",
+        "El `DefaultErrorHandler` reintenta el mensaje con una espera entre intentos",
+        "Agotados los reintentos, el mensaje se publica en el Dead Letter Topic"
+      ],
+      "explicacion": "Un fallo transitorio de infraestructura se reintenta con espera y, si no se arregla, el mensaje va a la DLT para no perderlo. Un error de negocio (`PedidoException`) o un dato inválido no se arreglan reintentando: van directos a la DLT."
+    },
+    {
+      "id": "d3-e46",
+      "tipo": "vf",
+      "concepto": "d3-errores-por-protocolo",
+      "dificultad": 3,
+      "afirmacion": "Capturar `PedidoException` dentro del bucle de `CancelarBorradoresAbandonadosJob` es correcto, aunque capturar las excepciones en `PedidoSolicitadoKafkaListener` sea un error.",
+      "respuesta": true,
+      "explicacion": "Cada protocolo traduce los errores a su manera. En un lote, la traducción es registrar y seguir: un pedido problemático no debe abortar los demás. En Kafka, tragar la excepción hace que el mensaje se dé por procesado y se pierda; ahí se propaga para que actúe el error handler."
+    },
+    {
+      "id": "d3-e47",
+      "tipo": "emparejar",
+      "concepto": "d3-test-adaptadores",
+      "dificultad": 2,
+      "enunciado": "Une cada tipo de test con lo que cubre.",
+      "pares": [
+        {
+          "izq": "Unitario: `new PedidoController(mock)`",
+          "der": "La traducción a comando en milisegundos; no cubre URL, JSON ni validación"
+        },
+        {
+          "izq": "`@WebMvcTest` + `MockMvc`",
+          "der": "URL, JSON, validación, advice y códigos HTTP, con los puertos como mocks"
+        },
+        {
+          "izq": "`@SpringBootTest` de extremo a extremo",
+          "der": "Todo cableado con base de datos real; pocos, para caminos críticos"
+        },
+        {
+          "izq": "Test de dominio de `Pedido`",
+          "der": "Las reglas de negocio, sin Spring y sin ningún adaptador"
+        },
+        {
+          "izq": "Llamada directa a `listener.onPedidoSolicitado(...)`",
+          "der": "La traducción de mensaje a comandos, sin broker ni Spring"
+        }
+      ],
+      "explicacion": "Un adaptador se prueba aislado del hexágono, con el puerto sustituido por un doble. Para REST el estándar es el slice `@WebMvcTest`; el unitario sirve para mapeos no triviales; el E2E es escaso. Las reglas de negocio no se prueban en ninguno de ellos: son del test de dominio."
+    },
+    {
+      "id": "d3-e48",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-test-adaptadores",
+      "dificultad": 1,
+      "pregunta": "¿Qué se comprueba en el test de un adaptador de entrada como `PedidoController`?",
+      "opciones": [
+        {
+          "texto": "La traducción: comando correcto hacia el puerto y respuesta HTTP correcta",
+          "correcta": true,
+          "porque": "Con el puerto sustituido por un doble: entrada de protocolo → comando, y respuesta o excepción → salida de protocolo."
+        },
+        {
+          "texto": "Las reglas de negocio: que un pedido vacío no se puede confirmar ni pagar",
+          "porque": "Eso es del test de dominio de `Pedido`. Aquí el puerto es un doble: no hay reglas que ejecutar."
+        },
+        {
+          "texto": "La persistencia: que el pedido confirmado queda guardado en la base de datos",
+          "porque": "`@WebMvcTest` solo levanta la capa web, sin JPA ni repositorios. Eso es del test del adaptador de salida o de un E2E."
+        },
+        {
+          "texto": "La orquestación: que el servicio guarda el pedido y publica el evento",
+          "porque": "Eso es del test del servicio de aplicación, con dobles de los puertos de salida."
+        }
+      ],
+      "explicacion": "En un adaptador se prueba la traducción en los dos sentidos: ¿se invoca el puerto con el comando correcto?, ¿sale la respuesta de protocolo correcta?, ¿se traduce bien cada excepción de dominio? Nada de reglas de negocio."
+    },
+    {
+      "id": "d3-e49",
+      "tipo": "multi",
+      "concepto": "d3-test-adaptadores",
+      "dificultad": 3,
+      "pregunta": "Se expone la cancelación por REST: `PedidoController` recibe por constructor un puerto más, `CancelarPedidoUseCase`, y gana `POST /api/pedidos/{id}/cancelacion`. El caso de uso ya existía y `Pedido.cancelar()` ya lanza `TransicionDeEstadoInvalidaException` si el pedido está `ENVIADO`; el cliente debe recibir un `409`. De esta lista, ¿qué hay que tocar?",
+      "opciones": [
+        {
+          "texto": "`PedidoController`: nueva dependencia y nuevo método",
+          "correcta": true,
+          "porque": "Tres líneas: construir el comando, invocar el puerto y responder `204`."
+        },
+        {
+          "texto": "Las clases de test `@WebMvcTest(PedidoController.class)`",
+          "correcta": true,
+          "porque": "El slice no levanta servicios: cada clase de test de ese controlador (`PedidoControllerTest`, `GlobalExceptionHandlerTest`) necesita el mock del puerto nuevo o su contexto no arranca."
+        },
+        {
+          "texto": "`GlobalExceptionHandler`: nuevo handler para el `409`",
+          "porque": "`TransicionDeEstadoInvalidaException` ya está en la tabla de traducción con su `409`: ese es el beneficio de centralizar."
+        },
+        {
+          "texto": "`Pedido.cancelar()`: comprobar que no está `ENVIADO`",
+          "porque": "La invariante ya vive ahí, como dice el enunciado; por eso la respetan también el job y cualquier otro adaptador."
+        },
+        {
+          "texto": "`CancelarPedidoService`: devolver un código de error",
+          "porque": "El caso de uso ya existía y deja subir la excepción de dominio; no sabe nada de HTTP."
+        }
+      ],
+      "explicacion": "Exponer por un protocolo un caso de uso que ya existe toca solo el adaptador (y sus tests). Ni dominio, ni servicio, ni tabla de errores. Ojo con los slices: una dependencia nueva del controlador exige su mock en todos los `@WebMvcTest` de ese controlador."
+    },
+    {
+      "id": "d3-e50",
+      "tipo": "huecos",
+      "concepto": "d3-test-adaptadores",
+      "dificultad": 2,
+      "enunciado": "Completa el test unitario del controlador, sin Spring.",
+      "codigo": "// Test unitario de PedidoController (sin Spring ni base de datos)\nvar confirmarPedido = mock({{1}}.class);\nvar controller = new PedidoController(confirmarPedido);\n\nvar respuesta = controller.confirmar(id);\n\n// Se verifica la traducción: el comando que recibe el puerto...\nverify(confirmarPedido).ejecutar(new {{2}}(new PedidoId(id)));\n// ...y la salida de protocolo\nassertThat(respuesta.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);\n\n// «No se confirma un pedido vacío» se prueba en {{3}}",
+      "huecos": {
+        "1": {
+          "correcta": "ConfirmarPedidoUseCase",
+          "distractores": [
+            "ConfirmarPedidoService",
+            "PedidoRepository",
+            "PedidoJpaRepository"
+          ],
+          "porque": "Se sustituye el puerto de entrada, que es lo único de lo que depende el controlador."
+        },
+        "2": {
+          "correcta": "ConfirmarPedidoCommand",
+          "distractores": [
+            "ConfirmarPedidoRequest",
+            "PedidoResponse",
+            "PedidoJpaEntity"
+          ],
+          "porque": "Lo que llega al puerto es el comando, con value objects."
+        },
+        "3": {
+          "correcta": "el test de dominio de Pedido",
+          "distractores": [
+            "este mismo test, con otro caso",
+            "un @WebMvcTest del controlador",
+            "el test del GlobalExceptionHandler"
+          ],
+          "porque": "Las reglas de negocio no se prueban en el adaptador: con el puerto mockeado, aquí ni siquiera se ejecutan."
+        }
+      },
+      "explicacion": "El doble sustituye al **puerto de entrada**. El test comprueba qué comando llega al puerto y qué sale hacia el protocolo. La regla de negocio se prueba una sola vez, donde vive: en el test de `Pedido`."
+    },
+    {
+      "id": "d3-e51",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d3-caso-de-uso-que-falta",
+      "dificultad": 2,
+      "pregunta": "Para atender una sola petición, un controlador llama seguidos a `crearPedido`, a `anadirLinea` por cada línea y a `confirmarPedido`. ¿Qué dice eso del diseño?",
+      "opciones": [
+        {
+          "texto": "Que falta un caso de uso que represente la operación completa",
+          "correcta": true,
+          "porque": "Orquestar en el adaptador esconde lógica de aplicación, no es atómico y se repetirá en cada adaptador que lo necesite."
+        },
+        {
+          "texto": "Que el método del controlador necesita llevar `@Transactional`",
+          "porque": "El adaptador no gestiona transacciones de negocio: la frontera transaccional es el caso de uso."
+        },
+        {
+          "texto": "Que esas llamadas deben moverse a un `PedidoWebMapper`",
+          "porque": "Un mapper copia y formatea; mover ahí la orquestación solo la esconde mejor."
+        },
+        {
+          "texto": "Nada: reutilizar puertos existentes es el objetivo del hexágono",
+          "porque": "Reutilizar puertos sí, pero una operación de negocio completa es un caso de uso, no una coreografía en el borde."
+        }
+      ],
+      "explicacion": "Un adaptador gordo es un síntoma, no el problema: delata que al puerto le falta una operación. Si el negocio necesita «crear y confirmar de golpe», eso es un caso de uso nuevo (`RealizarPedidoUseCase`) con su propia frontera transaccional."
+    },
+    {
+      "id": "d3-e52",
+      "tipo": "ordenar",
+      "concepto": "d3-caso-de-uso-que-falta",
+      "dificultad": 2,
+      "enunciado": "El listener de Kafka ya usa `RealizarPedidoUseCase`. Ordena lo que ocurre desde que llega un mensaje con dos líneas.",
+      "pasos": [
+        "El listener recibe un `PedidoSolicitadoMessage`",
+        "El listener lo traduce a un único `RealizarPedidoCommand`, que rechazaría una lista de líneas vacía",
+        "El listener invoca `RealizarPedidoUseCase.ejecutar(command)`",
+        "`RealizarPedidoService` crea el agregado con `Pedido.crear(...)`",
+        "Por cada línea, el servicio pide el precio a `CatalogoProductos` y llama a `pedido.anadirLinea(...)`",
+        "El servicio guarda el pedido una sola vez con `PedidoRepository.guardar`"
+      ],
+      "explicacion": "Con el caso de uso adecuado, el listener vuelve a ser traducción pura (mensaje → un comando) y toda la orquestación ocurre dentro, con una sola escritura: todo o nada. El comando valida su propia forma en el constructor."
+    },
+    {
+      "id": "d3-e53",
+      "tipo": "huecos",
+      "concepto": "d3-caso-de-uso-que-falta",
+      "dificultad": 2,
+      "enunciado": "Completa el listener una vez saldada la deuda de encadenar `crear` + `anadirLinea`.",
+      "codigo": "@Component\nclass PedidoSolicitadoKafkaListener {\n\n    private final {{1}} realizarPedido;\n\n    // constructor omitido\n\n    @KafkaListener(topics = \"pedidos.solicitados\")\n    void onPedidoSolicitado({{2}} mensaje) {\n        realizarPedido.ejecutar(new {{3}}(\n                new ClienteId(mensaje.clienteId()),\n                lineasDe(mensaje)));\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "RealizarPedidoUseCase",
+          "distractores": [
+            "RealizarPedidoService",
+            "PedidoRepository",
+            "CrearPedidoService"
+          ],
+          "porque": "Un único puerto de entrada: la interfaz, no el servicio que la implementa."
+        },
+        "2": {
+          "correcta": "PedidoSolicitadoMessage",
+          "distractores": [
+            "RealizarPedidoCommand",
+            "CrearPedidoRequest",
+            "Pedido"
+          ],
+          "porque": "Cada protocolo tiene su propio DTO: el mensaje es el contrato de Kafka, no el DTO de REST ni el agregado."
+        },
+        "3": {
+          "correcta": "RealizarPedidoCommand",
+          "distractores": [
+            "PedidoSolicitadoMessage",
+            "CrearPedidoRequest",
+            "Pedido"
+          ],
+          "porque": "El adaptador traduce su DTO al comando del puerto: uno solo, con el cliente y todas las líneas."
+        }
+      },
+      "explicacion": "Arreglado el puerto, el adaptador adelgaza solo: recibe el DTO de su protocolo, construye **un** comando e invoca **un** puerto de entrada. El mismo `RealizarPedidoUseCase` sirve al controlador REST y al importador CSV."
+    },
+    {
+      "id": "d3-e54",
+      "tipo": "test",
+      "concepto": "d3-caso-de-uso-que-falta",
+      "dificultad": 3,
+      "pregunta": "Un importador CSV crea un pedido por fila encadenando `crearPedido` y `anadirLinea`. Si la línea falla por stock, queda un pedido vacío en `BORRADOR`. ¿Cuál es la solución de fondo?",
+      "opciones": [
+        {
+          "texto": "Usar un caso de uso que cree el pedido ya con sus líneas",
+          "correcta": true,
+          "porque": "`RealizarPedidoUseCase` guarda una sola vez: o el pedido queda completo o no queda."
+        },
+        {
+          "texto": "Dejar que el job nocturno de borradores abandonados lo limpie",
+          "porque": "Sirve de parche (el material lo menciona), pero el pedido a medias sigue existiendo durante días: no arregla la falta de atomicidad."
+        },
+        {
+          "texto": "Anotar el método del adaptador CSV con `@Transactional`",
+          "porque": "El adaptador no gestiona transacciones de negocio; la frontera transaccional es el caso de uso."
+        },
+        {
+          "texto": "Capturar el fallo y borrar el pedido con `PedidoRepository`",
+          "porque": "Mete un puerto de salida y más orquestación en el adaptador: agranda justo el problema."
+        }
+      ],
+      "explicacion": "Encadenar casos de uso en un adaptador no es atómico. El material lo acepta en el listener como deuda consciente y la salda con `RealizarPedidoUseCase`: una operación de negocio, un caso de uso, una escritura."
+    },
+    {
+      "id": "d3-e55",
+      "tipo": "test",
+      "concepto": "d3-errores-borde",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "En el equipo no os ponéis de acuerdo: confirmar un pedido cancelado, ¿es un `409` (choca con el estado) o un `422` (incumple una regla)? ¿Qué es lo importante según el material?",
+      "opciones": [
+        {
+          "texto": "Decidirlo una vez, documentarlo en la tabla de códigos del equipo y aplicarlo siempre",
+          "correcta": true,
+          "porque": "Es un debate eterno. La tabla de códigos es un artefacto del equipo: lo que duele es que un endpoint devuelva `400` y otro `409` para el mismo error."
+        },
+        {
+          "texto": "Que sea siempre `400`, porque cualquier error del cliente es un Bad Request",
+          "porque": "El `400` es para la forma: JSON mal formado o un campo que no cumple Bean Validation. Una regla de negocio está bien formada y merece un código más preciso."
+        },
+        {
+          "texto": "Anotar la excepción con `@ResponseStatus` para que el código viaje con ella",
+          "porque": "El dominio pasaría a importar Spring Web, y en Kafka o en una CLI un código HTTP no significa nada. La traducción vive en el `@RestControllerAdvice`."
+        },
+        {
+          "texto": "Que lo decida cada endpoint según le convenga en su `try/catch`",
+          "porque": "Es justo lo que el handler central evita: cada endpoint acaba con su formato y su código, y los clientes no pueden fiarse de ninguno."
+        }
+      ],
+      "explicacion": "El material da un criterio (`409` si choca con el estado actual del recurso, `422` si no se puede procesar sea cual sea el estado), pero insiste en que el número importa menos que la coherencia: se decide una vez, se documenta y se aplica siempre."
+    },
+    {
+      "id": "d3-e56",
+      "tipo": "vf",
+      "concepto": "d3-rest-casos-de-uso",
+      "dificultad": 1,
+      "enClase": true,
+      "afirmacion": "Un `PedidoController` por recurso es incorrecto: el curso exige un controlador por caso de uso, como `ConfirmarPedidoController`.",
+      "respuesta": false,
+      "explicacion": "Las dos opciones son correctas. Uno por caso de uso queda muy limpio y encaja con Vertical Slice (Pedro lo prefiere); uno por recurso es lo habitual en Spring. Lo que no vale es un controlador con 15 dependencias: si pasa de 5 o 6 puertos, se divide."
+    },
+    {
+      "id": "d3-e57",
+      "tipo": "vf",
+      "concepto": "d3-muchas-puertas",
+      "dificultad": 1,
+      "enClase": true,
+      "afirmacion": "Si una administración solo sabe llamarnos por SOAP, hay que adaptar los puertos de entrada al contrato de su WSDL.",
+      "respuesta": false,
+      "explicacion": "Un endpoint SOAP es otro adaptador de entrada más: sus clases se generan desde el WSDL, tiene su propio DTO y traduce a los mismos comandos. Los puertos hablan lenguaje de negocio y no se tocan."
+    },
+    {
+      "id": "d3-e58",
+      "tipo": "vf",
+      "concepto": "d3-mapeo",
+      "dificultad": 2,
+      "enClase": true,
+      "afirmacion": "Para que el controlador quede limpio, el comando del dominio puede llevar un método estático `CrearPedidoCommand.desde(CrearPedidoRequest)`.",
+      "respuesta": false,
+      "explicacion": "El adaptador conoce lo de dentro y lo de dentro no conoce lo de fuera. El conversor vive en el lado del adaptador, por ejemplo `request.aComando()`; si estuviera en el comando, el núcleo dependería del DTO de la API."
+    },
+    {
+      "id": "d3-e59",
+      "tipo": "test",
+      "concepto": "d3-errores-borde",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "La excepción del dominio para «ese agregado no existe» se llama `NotFoundException` y no `EntityNotFoundException`. ¿Por qué?",
+      "opciones": [
+        {
+          "texto": "Porque `jakarta.persistence.EntityNotFoundException` ya existe, y un import automático despistado metería JPA en el dominio",
+          "correcta": true,
+          "porque": "Con un nombre distinto no hay confusión posible: el dominio no importa nada de JPA."
+        },
+        {
+          "texto": "Porque Spring solo traduce a 404 las excepciones que se llaman `NotFoundException`",
+          "porque": "A Spring el nombre le da igual: el 404 lo decide el `@RestControllerAdvice` de `adapter.in.web`."
+        },
+        {
+          "texto": "Porque `EntityNotFoundException` es comprobada y obligaría a declararla en cada firma",
+          "porque": "La de JPA también es una `RuntimeException`. El problema no es el tipo, sino de dónde viene."
+        },
+        {
+          "texto": "Porque las excepciones del dominio no pueden heredar de `RuntimeException`",
+          "porque": "Sí pueden: `NotFoundException` extiende `RuntimeException`."
+        }
+      ],
+      "explicacion": "Es el criterio del día 3, recalcado en clase: la capa de datos lanza una excepción del dominio y la capa web la traduce (`@RestControllerAdvice` → `ProblemDetail` 404). El nombre propio evita que JPA se cuele en `domain` por un import automático.",
+      "enClase": true
+    }
+  ]
+}

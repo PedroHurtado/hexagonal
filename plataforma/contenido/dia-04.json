@@ -1,0 +1,1886 @@
+{
+  "dia": 4,
+  "titulo": "Adaptadores de salida y gestión de dependencias",
+  "subtitulo": "La mitad derecha del hexágono: la aplicación tira de la base de datos, la pasarela, el correo y Kafka sin saber que existen. Y después, quién lo cablea todo y cómo evitar que se rompan las reglas.",
+  "mantra": "El hexágono dice lo que necesita; los adaptadores se lo consiguen. Nunca al revés.",
+  "conceptos": [
+    {
+      "id": "d4-flecha-hacia-dentro",
+      "titulo": "La flecha de código apunta hacia dentro",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "El caso de uso solo conoce el puerto, una interfaz; nunca al adaptador. El control (las llamadas) fluye hacia fuera; la dependencia de código (los `import`) apunta hacia el hexágono.",
+      "detalle": [
+        "Es el **DIP** del día 1: la interfaz es de quien la necesita, no de quien la implementa. Por eso el puerto de salida lo define el hexágono y vive en `application.port.out`.",
+        "En código: `ConfirmarPedidoService` recibe por constructor un `PedidoRepository`. `PedidoPersistenceAdapter` lo implementa y, por tanto, lo importa. El servicio no importa nada de infraestructura.",
+        "Si el servicio habla directamente con `EntityManager` o `RestClient`, duele: no hay test unitario sin BD ni servidor HTTP, y cambiar de proveedor obliga a tocar negocio."
+      ],
+      "ejemplo": {
+        "titulo": "Dos flechas distintas",
+        "codigo": "DEPENDENCIA DE CÓDIGO\n  PedidoPersistenceAdapter --implements--> PedidoRepository\n       (infrastructure)                      (application)\n\nFLUJO DE CONTROL\n  ConfirmarPedidoService --llama--> PedidoRepository\n                                      '--> PedidoPersistenceAdapter"
+      },
+      "trampa": "Pensar que «como el servicio acaba llamando a la BD, depende de la BD». Depende del puerto; quien depende de JPA es el adaptador.",
+      "mantra": "El hexágono dice lo que necesita; los adaptadores se lo consiguen. Nunca al revés.",
+      "fuente": "docs/day-04/00-README.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-puerto-limpio",
+      "titulo": "Puertos en lenguaje de negocio",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "Un puerto de salida se nombra por lo que el negocio necesita y solo usa tipos del dominio en su firma. Si asoma una tecnología o un tipo de Spring, el puerto está mal.",
+      "detalle": [
+        "Nombre: `PedidoRepository`, `PasarelaDePago`, `NotificadorPedidos`. Nunca `KafkaPort` o `StripeGateway`: mañana el aviso puede ser un SMS y el puerto no debe cambiar.",
+        "Firma: `ResultadoPago cobrar(PedidoId, Dinero)`, solo tipos nuestros. Nada de `ResponseEntity` ni de los DTO del proveedor: en cuanto los usas, el puerto ya no es tuyo, es del proveedor."
+      ],
+      "ejemplo": {
+        "titulo": "De puerto sucio a puerto limpio",
+        "codigo": "// Mal: nombre del proveedor, tipo de Spring y céntimos\npublic interface StripePort {\n    ResponseEntity<Map<String, Object>> charge(long cents, String cur);\n}\n\n// Bien: nombre de negocio y tipos del dominio\npublic interface PasarelaDePago {\n    ResultadoPago cobrar(PedidoId pedidoId, Dinero importe);\n}"
+      },
+      "trampa": "Crear una interfaz por clase «porque es hexagonal». La interfaz va donde hay un borde: algo externo, que varía o que quieres sustituir en los tests.",
+      "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-acl",
+      "titulo": "El adaptador traduce, no decide",
+      "esencial": true,
+      "zona": "salida",
+      "idea": "Un adaptador hacia un sistema externo es una **Anticorruption Layer** (ACL): traduce en los dos sentidos para que el vocabulario ajeno no contamine el nuestro. No contiene reglas de negocio.",
+      "detalle": [
+        "La pasarela habla de céntimos y de `card_declined`. El dominio habla de `Dinero` y de `ResultadoPago.Rechazado`. La conversión vive solo en el adaptador.",
+        "«Si el total supera 1000 €, cobra en dos plazos» es negocio: no va en `StripeLikePasarelaAdapter`. El adaptador hace el cobro que le piden y cuenta qué ha pasado.",
+        "Ninguna excepción técnica sale del adaptador sin traducir: un `HttpServerErrorException` se convierte en `PasarelaDePagoNoDisponibleException`, una excepción del puerto, definida junto a él."
+      ],
+      "trampa": "Que el adaptador de pagos lea un dato con `PedidoJpaRepository`. Los adaptadores de salida no se llaman entre sí: si necesita algo, se lo pasa el caso de uso como parámetro.",
+      "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-dos-modelos",
+      "titulo": "Dos modelos: Pedido y PedidoJpaEntity",
+      "esencial": true,
+      "zona": "dominio",
+      "idea": "El dominio no lleva `@Entity`. `Pedido` sirve a las reglas de negocio; `PedidoJpaEntity`, en el adaptador de persistencia, sirve a las tablas. Un mapper traduce entre los dos.",
+      "detalle": [
+        "Anotar `Pedido` con JPA lo deforma para contentar a Hibernate: se pierden value objects como `PedidoId`, que pasa a ser un `UUID`.",
+        "Con dos modelos, cada uno cambia por su propia razón: renombrar una columna toca `PedidoJpaEntity` y la migración; cambiar una regla toca `Pedido`. El precio es un mapper.",
+        "Anotar el dominio lo «infecta». Solo vale como decisión consciente del equipo, por ejemplo en un CRUD simple, y con la lógica dentro de la entidad: si va en los servicios, es un hexágono a medias."
+      ],
+      "trampa": "Creer que «solo es una anotación». Detrás de `@Entity` llegan el constructor vacío, los setters y el `import jakarta.persistence`: el dominio ya no compila sin JPA.",
+      "mantra": "La tabla puede cambiar sin que el pedido se entere, y el pedido puede cambiar sin que la tabla se rompa.",
+      "fuente": "docs/day-04/02-adaptador-de-persistencia-jpa.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-fakes-y-perfiles",
+      "titulo": "Un puerto, muchos adaptadores",
+      "esencial": true,
+      "zona": "salida",
+      "idea": "En producción, SMTP y Kafka; en local y en los tests, adaptadores en memoria de los mismos puertos. El caso de uso no sabe cuál le ha tocado.",
+      "detalle": [
+        "Un **fake** como `InMemoryPedidoRepository` es una implementación de verdad del puerto, simple y en memoria. Un **mock** lo genera Mockito para verificar llamadas. Un **stub** devuelve respuestas fijas.",
+        "Con fakes escritos a mano, el caso de uso se prueba con un `new`: sin Mockito, sin Spring y sin BD.",
+        "Qué adaptador se usa lo elige la configuración de Spring, no el código. Con `@Profile`: en el perfil `prod`, los adaptadores reales; en cualquier otro, los de memoria."
+      ],
+      "trampa": "Un `if (\"dev\".equals(entorno))` dentro del adaptador mezcla despliegue con envío y deja sin probar el camino real.",
+      "mantra": "Un puerto, muchos adaptadores. El entorno elige el adaptador; el código nunca pregunta en qué entorno está.",
+      "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-composition-root",
+      "titulo": "La composition root",
+      "esencial": true,
+      "zona": "fuera",
+      "idea": "La composition root (`infrastructure.config`) es el único sitio que conoce todas las implementaciones concretas y las conecta. Conoce a todos; nadie la conoce a ella.",
+      "detalle": [
+        "A, la del curso: `@Bean` en `BeanConfiguration`. El servicio no lleva ninguna anotación y la configuración hace el `new`. Todo el cableado se lee en un fichero, a cambio de un método por caso de uso.",
+        "B: `@Service` sobre el servicio. Spring lo encuentra solo y no hay nada que configurar, pero `application` importa Spring y ya no compila sin él.",
+        "C, el término medio: una anotación nuestra, `@UseCase`, sin imports de Spring, y un `@ComponentScan` que le dice a Spring que la busque. Las tres valen; lo que no vale es mezclarlas."
+      ],
+      "ejemplo": {
+        "titulo": "Las tres formas, con el mismo servicio",
+        "codigo": "// A · @Bean: el servicio no lleva nada; la configuración hace el new\n@Bean\nConfirmarPedidoUseCase confirmarPedido(PedidoRepository repo /* ... */) {\n    return new ConfirmarPedidoService(repo /* ... */);\n}\n\n// B · @Service: Spring lo encuentra solo, pero es un import de Spring\n@Service public class ConfirmarPedidoService { /* ... */ }\n\n// C · @UseCase: anotación nuestra; un scan le dice a Spring que la busque\n@UseCase public class ConfirmarPedidoService { /* ... */ }\n@ComponentScan(includeFilters = @Filter(classes = UseCase.class))"
+      },
+      "trampa": "Si en `infrastructure.config` aparece lógica, es una señal de alarma: ahí solo se cablea.",
+      "fuente": "docs/day-04/05-gestion-de-dependencias.md"
+    },
+    {
+      "id": "d4-adaptador-salida",
+      "titulo": "Anatomía de un adaptador de salida",
+      "zona": "salida",
+      "idea": "Un adaptador de salida es una clase de infraestructura que implementa un puerto de `application.port.out`. Traduce entre el dominio y la tecnología y encapsula los detalles técnicos.",
+      "detalle": [
+        "Por dentro casi todos son iguales: un mapper pasa el objeto de dominio al modelo técnico, un cliente técnico hace el trabajo y la respuesta se mapea de vuelta a dominio.",
+        "También traduce los errores: lo técnico sale convertido en un resultado o en una excepción del puerto. Timeouts, serialización y códigos HTTP no salen de él.",
+        "Cada pieza tiene su sitio: el puerto, en `application.port.out`; el adaptador y su modelo técnico, en `infrastructure.adapter.out.<tecnología>`; el cableado, en `infrastructure.config`."
+      ],
+      "mantra": "El puerto habla el idioma del negocio; el adaptador es el traductor jurado.",
+      "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-adaptador-jpa",
+      "titulo": "Las piezas del adaptador de persistencia",
+      "zona": "salida",
+      "idea": "En `infrastructure.adapter.out.persistence` viven la entidad JPA, el repositorio Spring Data, el mapper y `PedidoPersistenceAdapter`, que es quien implementa el puerto `PedidoRepository`.",
+      "detalle": [
+        "`PedidoJpaRepository extends JpaRepository` es un detalle del adaptador, **no** el puerto. Si el puerto extendiera `JpaRepository`, la aplicación dependería de Spring Data y no quedaría nada que adaptar.",
+        "Para rehidratar un pedido leído de la BD, el mapper usa `Pedido.reconstituir(...)`. No vale `Pedido.crear(...)`: daría un id nuevo y estado `BORRADOR`.",
+        "El agregado se guarda y se carga entero: no existe `LineaPedidoJpaRepository`, las líneas viajan con su pedido."
+      ],
+      "ejemplo": {
+        "titulo": "El adaptador busca, mapea y devuelve dominio",
+        "codigo": "class PedidoPersistenceAdapter implements PedidoRepository {\n\n    private final PedidoJpaRepository jpaRepository;\n    private final PedidoPersistenceMapper mapper;\n\n    @Override\n    public Optional<Pedido> buscarPorId(PedidoId id) {\n        return jpaRepository.findById(id.valor())\n                .map(mapper::aDominio);\n    }\n}"
+      },
+      "trampa": "`PedidoRepository extends JpaRepository<...>`: el error más frecuente en proyectos «hexagonales» con Spring.",
+      "fuente": "docs/day-04/02-adaptador-de-persistencia-jpa.md"
+    },
+    {
+      "id": "d4-rechazo-vs-fallo",
+      "titulo": "Rechazo de negocio no es fallo técnico",
+      "zona": "salida",
+      "idea": "Una tarjeta rechazada es una respuesta válida: se devuelve como valor, `ResultadoPago.Rechazado`. Un timeout o un 503 es una incógnita: no sabemos si se cobró, y sale como excepción del puerto.",
+      "detalle": [
+        "`StripeLikePasarelaAdapter` traduce: un 2xx con `succeeded` es `Aprobado` y un 402, `Rechazado`. Un 5xx, un 429 o un timeout sale como `PasarelaDePagoNoDisponibleException`.",
+        "Un 400 o un 401 es culpa nuestra: petición mal montada o credenciales malas. Sale como `IllegalStateException` y no se reintenta. El caso de uso nunca ve códigos HTTP.",
+        "En el catálogo, un 404 no es un error: es «no existe» y el adaptador devuelve `Optional.empty()`. Un 5xx sí es un fallo técnico y sale como `CatalogoNoDisponibleException`."
+      ],
+      "trampa": "`catch (Exception e) { return new Rechazado(...); }` convierte un fallo técnico (no sabemos si se cobró) en una decisión de negocio (no se cobró).",
+      "mantra": "Un rechazo es una respuesta; un timeout es una incógnita. No los confundas nunca.",
+      "fuente": "docs/day-04/03-adaptador-cliente-http.md"
+    },
+    {
+      "id": "d4-resiliencia",
+      "titulo": "Timeouts, reintentos e idempotencia",
+      "zona": "salida",
+      "idea": "Lo externo tarda y falla. El adaptador se protege con timeouts y reintentos, pero reintentar solo es seguro si la operación es idempotente.",
+      "detalle": [
+        "Sin timeouts, el valor por defecto puede ser infinito: si la pasarela se cuelga, se cuelga nuestro hilo y, con suficientes peticiones, toda la aplicación.",
+        "`cobrar` envía la cabecera `Idempotency-Key` con el id del pedido. Si el primer intento llegó pero se perdió la respuesta, el proveedor reconoce la clave y no vuelve a cobrar.",
+        "Los reintentos van en un **decorador**, `PasarelaDePagoConReintentos`, que envuelve a otra `PasarelaDePago`. Solo reintenta `PasarelaDePagoNoDisponibleException`: un `Rechazado` seguirá rechazado."
+      ],
+      "trampa": "Reintentos en cascada: si reintentan el adaptador, el caso de uso y el frontend, 3 × 3 × 3 = 27 peticiones por cada caída. Reintenta en un solo nivel.",
+      "fuente": "docs/day-04/03-adaptador-cliente-http.md"
+    },
+    {
+      "id": "d4-mensaje-integracion",
+      "titulo": "Evento de dominio y mensaje de integración",
+      "zona": "salida",
+      "idea": "El adaptador de mensajería no publica el evento de dominio tal cual: lo traduce a un mensaje de integración versionado.",
+      "detalle": [
+        "El evento de dominio es interno y debe poder cambiar. El mensaje del topic es un **contrato público** con otros equipos.",
+        "Por eso `KafkaPublicadorDeEventos` convierte `PedidoConfirmado` en `PedidoEventoMensaje`, un record del adaptador con tipo, versión, id del pedido y fecha.",
+        "`EmailNotificadorAdapter` captura `MailException` y lanza `NotificacionFallidaException`, que es del puerto. Si un email fallido tumba o no la confirmación lo decide el caso de uso."
+      ],
+      "trampa": "Serializar el record de dominio directamente al topic: cualquier cambio interno en el evento rompería el contrato con los consumidores.",
+      "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md"
+    },
+    {
+      "id": "d4-modulos-maven",
+      "titulo": "Módulos Maven: que lo imponga el compilador",
+      "zona": "fuera",
+      "idea": "Los paquetes son convención: nada impide importar `PedidoJpaEntity` desde un servicio. Los módulos son regla: si `application` no declara la dependencia, no compila.",
+      "detalle": [
+        "La cadena es `pedidos-bootstrap` → `pedidos-infrastructure` → `pedidos-application` → `pedidos-domain`. El dominio no depende de nada; Spring y JPA no entran hasta infraestructura.",
+        "Un `import jakarta.persistence.Entity` en `pedidos-application` falla en el portátil, al compilar, y no en una revisión de código tres semanas después.",
+        "Versión reducida: `core` (domain + application) y `app` (infrastructure + bootstrap). Ya da la garantía clave: el núcleo no ve Spring."
+      ],
+      "trampa": "Escribir código de negocio en `bootstrap` porque «desde ahí se ve todo». Ve todo porque tiene que arrancarlo, no para alojar lógica.",
+      "mantra": "Una convención se olvida un viernes por la tarde; un error de compilación, no.",
+      "fuente": "docs/day-04/05-gestion-de-dependencias.md"
+    },
+    {
+      "id": "d4-archunit",
+      "titulo": "ArchUnit: la arquitectura como test",
+      "zona": "todo",
+      "idea": "ArchUnit permite escribir las reglas de arquitectura como tests. Si alguien las rompe, falla el build y el mensaje dice qué clase, qué línea y qué dependencia.",
+      "detalle": [
+        "Reglas básicas del hexágono: el dominio no depende de frameworks, la aplicación no depende de infraestructura y los adaptadores de salida no dependen entre sí.",
+        "Complementa a los módulos Maven: estos no impiden que el adaptador de pagos use el repositorio JPA, porque los dos viven en `infrastructure`. ArchUnit sí.",
+        "Si el equipo eligió `@Service` en la aplicación, la regla «la aplicación no depende de Spring» no se borra: se deja con la excepción escrita. Así la decisión queda documentada en el código."
+      ],
+      "trampa": "Reglas sin `because`: nadie sabrá por qué existen y alguien las borrará.",
+      "mantra": "Si la arquitectura no está en un test, es solo una opinión.",
+      "fuente": "docs/day-04/06-verificar-la-arquitectura-con-archunit.md",
+      "enClase": true
+    },
+    {
+      "id": "d4-test-por-pieza",
+      "titulo": "Cada pieza con su test",
+      "zona": "todo",
+      "idea": "El caso de uso se prueba con fakes, sin Spring. El adaptador se prueba aislado contra su tecnología, nunca a través del caso de uso.",
+      "detalle": [
+        "Caso de uso: `new ConfirmarPedidoService(...)` con `InMemoryPedidoRepository` y demás fakes. Tarda milisegundos.",
+        "Adaptador JPA: `@DataJpaTest`, para comprobar que el viaje de ida y vuelta a la BD no pierde información. Adaptador HTTP: WireMock simula el API externo.",
+        "Test de contrato del puerto: el mismo test abstracto se ejecuta contra el adaptador JPA y contra el fake. Si los dos pasan, son intercambiables de verdad: es Liskov aplicado a la arquitectura."
+      ],
+      "trampa": "Necesitar BD, servidor HTTP y SMTP para probar una regla de negocio: el problema es el diseño, no el test.",
+      "mantra": "Si puedes cambiar el adaptador sin tocar el caso de uso, y un test te lo demuestra, has entendido el día 4.",
+      "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+      "enClase": true
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d4-e01",
+      "tema": "quien-define-el-puerto-de-salida",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-flecha-hacia-dentro",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "¿Quién define el puerto de salida `PedidoRepository`?",
+      "opciones": [
+        {
+          "texto": "El hexágono: vive en `application.port.out` porque es la aplicación quien lo necesita",
+          "correcta": true,
+          "porque": "La interfaz es de quien la necesita, no de quien la implementa. Así la dependencia de código apunta hacia dentro (DIP)."
+        },
+        {
+          "texto": "El adaptador de persistencia, que es quien sabe qué operaciones permite la base de datos",
+          "porque": "El adaptador lo implementa. Si lo definiera la infraestructura, el núcleo dependería de ella."
+        },
+        {
+          "texto": "Spring Data, que genera la interfaz a partir de la entidad JPA y sus métodos",
+          "porque": "Eso es `PedidoJpaRepository`, un detalle interno del adaptador. No es el puerto."
+        },
+        {
+          "texto": "La composition root, que lo declara como `@Bean` al conectar el servicio con su adaptador",
+          "porque": "La configuración conecta piezas que ya existen; no define los contratos del hexágono."
+        }
+      ],
+      "explicacion": "El puerto de salida lo define el hexágono, con sus tipos y su vocabulario, y la tecnología se adapta a él. Inyectar dependencias es técnica; invertirlas es diseño: la interfaz es de quien la necesita, no de quien la implementa."
+    },
+    {
+      "id": "d4-e02",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-flecha-hacia-dentro",
+      "dificultad": 2,
+      "pregunta": "Al confirmar un pedido, `ConfirmarPedidoService` acaba ejecutando código de `PedidoPersistenceAdapter`. ¿Qué frase describe bien la relación entre las piezas?",
+      "opciones": [
+        {
+          "texto": "El control va del servicio al adaptador; la dependencia de código, del adaptador al puerto",
+          "correcta": true,
+          "porque": "El servicio llama al puerto y en ejecución responde el adaptador, pero quien hace `implements` (y por tanto importa) es el adaptador."
+        },
+        {
+          "texto": "El control y la dependencia de código van los dos del servicio hacia el adaptador",
+          "porque": "Eso es la arquitectura en capas: el servicio importaría la clase de persistencia y quedaría clavado a JPA."
+        },
+        {
+          "texto": "El control va del adaptador al servicio; la dependencia de código, del servicio al adaptador",
+          "porque": "Están las dos flechas al revés: en un adaptador de salida es el servicio quien inicia la llamada, y nunca importa al adaptador."
+        },
+        {
+          "texto": "El control va del servicio al adaptador, y el puerto depende del adaptador que lo implementa",
+          "porque": "Una interfaz no conoce a sus implementaciones. Es el adaptador el que importa el puerto, no al revés."
+        }
+      ],
+      "explicacion": "En un adaptador de salida hay dos flechas distintas. Flujo de control: servicio → puerto → adaptador → base de datos. Dependencia de código: adaptador → puerto. El servicio no importa nada de infraestructura."
+    },
+    {
+      "id": "d4-e03",
+      "tipo": "cazar",
+      "concepto": "d4-flecha-hacia-dentro",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Marca las líneas en las que este servicio de aplicación se ata a HTTP o al vocabulario del proveedor de pagos (algunos imports omitidos).",
+      "contexto": "application/service/PagarPedidoService.java",
+      "codigo": "package com.curso.pedidos.application.service;\n\nimport com.curso.pedidos.application.port.in.PagarPedidoUseCase;\nimport com.curso.pedidos.application.port.out.PedidoRepository;\nimport com.curso.pedidos.domain.model.Pedido;\nimport org.springframework.web.client.RestTemplate;\n\npublic class PagarPedidoService implements PagarPedidoUseCase {\n\n    private final PedidoRepository pedidos;\n    private final RestTemplate rest = new RestTemplate();\n\n    public PagarPedidoService(PedidoRepository pedidos) {\n        this.pedidos = pedidos;\n    }\n\n    @Override\n    public void ejecutar(PagarPedidoCommand cmd) {\n        Pedido pedido = pedidos.buscarPorId(cmd.pedidoId()).orElseThrow();\n        var resp = rest.postForObject(URL_PAGOS, cuerpo(pedido), Map.class);\n        if (\"succeeded\".equals(resp.get(\"status\"))) {\n            pedido.marcarComoPagado();\n        }\n        pedidos.guardar(pedido);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 6,
+          "porque": "Un cliente HTTP de Spring importado en la capa de aplicación: el caso de uso queda atado a la tecnología."
+        },
+        {
+          "linea": 11,
+          "porque": "Un `new` de infraestructura dentro del caso de uso: no se puede sustituir en un test y además nace sin timeouts."
+        },
+        {
+          "linea": 20,
+          "porque": "La llamada HTTP a la pasarela es trabajo de un adaptador de salida, detrás del puerto `PasarelaDePago`."
+        },
+        {
+          "linea": 21,
+          "porque": "Vocabulario del proveedor (`\"succeeded\"`, `status`) en la aplicación. Decidir si se marca como pagado sí es del caso de uso, pero mirando un `ResultadoPago`, no el JSON de la pasarela."
+        }
+      ],
+      "explicacion": "El caso de uso depende de abstracciones que recibe por constructor: nunca importa un cliente HTTP, nunca hace `new` de infraestructura y nunca interpreta el vocabulario del proveedor. Todo eso va detrás del puerto `PasarelaDePago`, en un adaptador."
+    },
+    {
+      "id": "d4-e04",
+      "tipo": "dependencia",
+      "concepto": "d4-flecha-hacia-dentro",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoPersistenceAdapter"
+      },
+      "relacion": "implementa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PedidoRepository"
+      },
+      "permitida": true,
+      "explicacion": "Es la inversión de dependencias: el adaptador, que es infraestructura, depende del puerto que define el hexágono. La flecha de código apunta hacia dentro aunque el control fluya hacia fuera."
+    },
+    {
+      "id": "d4-e05",
+      "tipo": "dependencia",
+      "concepto": "d4-flecha-hacia-dentro",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "servicio",
+        "nombre": "ConfirmarPedidoService"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoPersistenceAdapter"
+      },
+      "permitida": false,
+      "explicacion": "El código del servicio solo nombra el puerto `PedidoRepository`, que recibe por constructor. En ejecución Spring le pasa ese adaptador, pero si lo importara, la aplicación dependería de infraestructura y no se podría probar con un repositorio en memoria."
+    },
+    {
+      "id": "d4-e06",
+      "tipo": "clasificar",
+      "concepto": "d4-adaptador-salida",
+      "dificultad": 1,
+      "enunciado": "¿En qué paquete vive cada pieza?",
+      "categorias": [
+        {
+          "id": "dominio",
+          "nombre": "domain"
+        },
+        {
+          "id": "puerto",
+          "nombre": "application.port.out"
+        },
+        {
+          "id": "adaptador",
+          "nombre": "infrastructure.adapter.out.*"
+        },
+        {
+          "id": "config",
+          "nombre": "infrastructure.config"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`PasarelaDePago`: la interfaz con la que el núcleo pide cobrar",
+          "categoria": "puerto",
+          "porque": "Es el puerto: lo define el hexágono."
+        },
+        {
+          "texto": "`ResultadoPago`: lo que devuelve esa interfaz, `Aprobado` o `Rechazado`",
+          "categoria": "puerto",
+          "porque": "Es lo que devuelve el puerto y lo que interpreta el caso de uso."
+        },
+        {
+          "texto": "`PasarelaDePagoNoDisponibleException`: el fallo técnico que declara esa interfaz",
+          "categoria": "puerto",
+          "porque": "Excepción del puerto: forma parte de su contrato."
+        },
+        {
+          "texto": "`StripeLikePasarelaAdapter`: la clase que llama por HTTP al proveedor",
+          "categoria": "adaptador",
+          "porque": "Implementa el puerto con una tecnología concreta."
+        },
+        {
+          "texto": "`CobroRequest`: el JSON que se envía al proveedor de pagos",
+          "categoria": "adaptador",
+          "porque": "Refleja el JSON del proveedor: modelo técnico privado del adaptador."
+        },
+        {
+          "texto": "`PedidoJpaEntity`: la clase con `@Entity` que mapea la tabla",
+          "categoria": "adaptador",
+          "porque": "Modelo de tablas: solo lo ve el adaptador de persistencia."
+        },
+        {
+          "texto": "`BeanConfiguration`: los `@Bean` que cablean casos de uso y adaptadores",
+          "categoria": "config",
+          "porque": "Es la composition root: ahí se cablea."
+        },
+        {
+          "texto": "`Dinero`: importe y moneda, sin ninguna tecnología",
+          "categoria": "dominio",
+          "porque": "Value object del dominio."
+        },
+        {
+          "texto": "`PedidoConfirmado`: el evento que emite `Pedido` al confirmarse",
+          "categoria": "dominio",
+          "porque": "Evento de dominio."
+        }
+      ],
+      "explicacion": "El puerto y todo lo que forma su contrato (resultados, excepciones) viven en `application.port.out`. El adaptador y su modelo técnico, en `infrastructure.adapter.out`. El cableado, en `infrastructure.config`."
+    },
+    {
+      "id": "d4-e07",
+      "tipo": "ordenar",
+      "concepto": "d4-adaptador-salida",
+      "dificultad": 1,
+      "enunciado": "Ordena el viaje de «confirmar un pedido» por el hexágono, desde que llega la petición HTTP.",
+      "pasos": [
+        "`PedidoController` traduce la petición HTTP en un `ConfirmarPedidoCommand` y llama al puerto de entrada",
+        "`ConfirmarPedidoService` pide el pedido al puerto `PedidoRepository`",
+        "`PedidoPersistenceAdapter` lee la `PedidoJpaEntity` y el mapper la convierte en un `Pedido`",
+        "El servicio llama a `pedido.confirmar()`, que comprueba las invariantes y cambia el estado",
+        "El servicio guarda el pedido por el puerto y el adaptador lo mapea de vuelta a JPA",
+        "Con el pedido ya guardado, el servicio publica `PedidoConfirmado` por el puerto `PublicadorDeEventos`"
+      ],
+      "explicacion": "El caso de uso solo orquesta: buscar, llamar al dominio, guardar y, con el cambio ya guardado, publicar. Cada vez que necesita algo de fuera habla con un puerto, y es el adaptador quien traduce entre el modelo de dominio y el de la tecnología."
+    },
+    {
+      "id": "d4-e08",
+      "tipo": "multi",
+      "concepto": "d4-adaptador-salida",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "¿Cuáles de estas tareas le corresponden a `StripeLikePasarelaAdapter`, el adaptador de salida que implementa `PasarelaDePago`?",
+      "opciones": [
+        {
+          "texto": "Convertir `Dinero` en céntimos y moneda en minúsculas, como espera el proveedor",
+          "correcta": true,
+          "porque": "Es traducción del dominio al modelo técnico: el trabajo propio del adaptador."
+        },
+        {
+          "texto": "Traducir un HTTP 402 a `ResultadoPago.Rechazado`",
+          "correcta": true,
+          "porque": "Convierte la respuesta del proveedor en un tipo que el caso de uso entiende sin saber de HTTP."
+        },
+        {
+          "texto": "Llamar con un `RestClient` con timeouts y enviar la cabecera `Idempotency-Key`",
+          "correcta": true,
+          "porque": "Son detalles técnicos de la llamada, y el adaptador los encapsula."
+        },
+        {
+          "texto": "Llamar a `pedido.marcarComoPagado()` cuando el cobro se aprueba",
+          "porque": "Cambiar el estado del agregado lo orquesta el caso de uso; el adaptador solo devuelve `Aprobado`."
+        },
+        {
+          "texto": "Leer el total del pedido con `PedidoJpaRepository`",
+          "porque": "Los adaptadores no se llaman entre sí. El importe se lo pasa el caso de uso como parámetro."
+        },
+        {
+          "texto": "Decidir que los importes de más de 1000 € se cobran en dos plazos",
+          "porque": "Es una regla de negocio. El adaptador traduce; no decide."
+        }
+      ],
+      "explicacion": "Un adaptador de salida implementa, traduce y encapsula. No cambia el estado del agregado, no consulta a otros adaptadores y no contiene reglas de negocio: eso queda dentro del hexágono."
+    },
+    {
+      "id": "d4-e09",
+      "tema": "definir-un-puerto-de-salida",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-puerto-limpio",
+      "dificultad": 2,
+      "pregunta": "Necesitas un puerto de salida para cobrar un pedido en una pasarela externa. ¿Cuál de estas definiciones es la correcta?",
+      "opciones": [
+        {
+          "texto": "`PasarelaDePago`, con `ResultadoPago cobrar(PedidoId pedidoId, Dinero importe)`",
+          "correcta": true,
+          "porque": "Nombre de negocio, tipos del dominio y un resultado que el caso de uso interpreta sin saber nada de HTTP."
+        },
+        {
+          "texto": "`StripePort`, con `ResponseEntity<Map<String, Object>> charge(long cents, String currency)`",
+          "porque": "Nombre del proveedor, un tipo de Spring en la firma y céntimos: el puerto habla el idioma de la tecnología."
+        },
+        {
+          "texto": "`PasarelaDePago`, con `CobroResponse cobrar(CobroRequest peticion)` y los records del proveedor",
+          "porque": "Buen nombre, pero la firma usa el modelo del proveedor: en cuanto lo haces, el puerto ya no es tuyo."
+        },
+        {
+          "texto": "`PagoHttpPort`, con `int enviar(Dinero importe)` que devuelve el código HTTP",
+          "porque": "Nombre técnico y, sobre todo, filtra los códigos HTTP (402, 503) a la lógica de aplicación, que tendría que interpretarlos."
+        }
+      ],
+      "explicacion": "Un puerto limpio lleva nombre de negocio, tipos del dominio, nada de Spring y un resultado interpretable sin conocer HTTP. Los céntimos, el JSON y los códigos de estado son cosa del adaptador."
+    },
+    {
+      "id": "d4-e10",
+      "tipo": "emparejar",
+      "concepto": "d4-puerto-limpio",
+      "dificultad": 2,
+      "enunciado": "Une cada puerto de salida mal diseñado con lo que tiene de malo.",
+      "pares": [
+        {
+          "izq": "`KafkaPort`",
+          "der": "Lleva nombre de tecnología, no de lo que necesita el negocio"
+        },
+        {
+          "izq": "`Page<PedidoJpaEntity> buscar(...)`",
+          "der": "Asoman Spring Data y la entidad JPA en la firma"
+        },
+        {
+          "izq": "`LineaPedidoRepository`",
+          "der": "Un puerto por tabla: las líneas se persisten con su agregado"
+        },
+        {
+          "izq": "`cobrar(...)` recibe el DTO del SDK de pagos",
+          "der": "El modelo de un proveedor externo se cuela en el puerto"
+        }
+      ],
+      "explicacion": "Las cuatro trampas de un puerto: nombre de tecnología, tipos técnicos en la firma, un puerto por tabla en vez de por agregado y reutilizar los DTO del proveedor. El puerto se diseña desde lo que necesita el caso de uso."
+    },
+    {
+      "id": "d4-e11",
+      "tipo": "cazar",
+      "concepto": "d4-puerto-limpio",
+      "dificultad": 2,
+      "enunciado": "Marca las líneas que ensucian este puerto de salida (imports omitidos).",
+      "contexto": "application/port/out/PedidoRepository.java",
+      "codigo": "package com.curso.pedidos.application.port.out;\n\npublic interface PedidoRepository\n        extends JpaRepository<PedidoJpaEntity, UUID> {\n\n    Pedido guardar(Pedido pedido);\n\n    Optional<Pedido> buscarPorId(PedidoId id);\n\n    Page<PedidoJpaEntity> buscarPorCliente(ClienteId clienteId);\n\n    void vaciarCacheDeHibernate();\n}",
+      "culpables": [
+        {
+          "linea": 4,
+          "porque": "El puerto hereda decenas de métodos técnicos y la aplicación pasa a depender de Spring Data."
+        },
+        {
+          "linea": 10,
+          "porque": "Tipos técnicos en la firma: un `Page` de Spring y la entidad JPA. El puerto debe devolver `Pedido`."
+        },
+        {
+          "linea": 12,
+          "porque": "Un método con vocabulario de la tecnología: el caso de uso no tiene por qué saber que existe Hibernate."
+        }
+      ],
+      "explicacion": "Un puerto de salida es una interfaz propia del hexágono: no extiende nada del framework, solo usa tipos del dominio en su firma y sus métodos se llaman como las necesidades del negocio."
+    },
+    {
+      "id": "d4-e12",
+      "tipo": "ordenar",
+      "concepto": "d4-acl",
+      "dificultad": 1,
+      "enunciado": "Ordena lo que ocurre dentro de `StripeLikePasarelaAdapter.cobrar(...)`.",
+      "pasos": [
+        "Recibe del caso de uso un `PedidoId` y un `Dinero`",
+        "Los convierte en un `CobroRequest`: céntimos y moneda en minúsculas",
+        "Envía la petición con `RestClient`, con timeouts y la cabecera `Idempotency-Key`",
+        "Lee el código de estado y el JSON de respuesta del proveedor",
+        "Devuelve un `ResultadoPago` o lanza la excepción del puerto"
+      ],
+      "explicacion": "La anatomía de casi cualquier adaptador de salida: entra dominio, se mapea al modelo técnico, trabaja el cliente técnico y la respuesta (o el error) vuelve traducida a tipos del puerto."
+    },
+    {
+      "id": "d4-e13",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-acl",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "Negocio pide: «si el total del pedido supera 1000 €, se cobra en dos plazos». ¿Dónde va esa regla?",
+      "opciones": [
+        {
+          "texto": "En el hexágono, como regla de negocio; el adaptador solo ejecuta los cobros que le piden",
+          "correcta": true,
+          "porque": "El adaptador traduce, no decide. Si la regla viviera en él, cambiar de pasarela obligaría a reescribir negocio."
+        },
+        {
+          "texto": "En `StripeLikePasarelaAdapter`, que es quien conoce cómo trocea los cobros la pasarela",
+          "porque": "Es la trampa «lógica de negocio en el adaptador»: en un adaptador solo hay mapeo y detalles técnicos."
+        },
+        {
+          "texto": "En `PasarelaDePagoConReintentos`, porque el segundo plazo es en el fondo un segundo intento",
+          "porque": "El decorador añade resiliencia ante fallos técnicos. Un plazo no es un reintento: es una decisión de negocio."
+        },
+        {
+          "texto": "En `BeanConfiguration`, como una propiedad que activa el cobro fraccionado según el entorno",
+          "porque": "La composition root solo cablea. Si aparece lógica ahí, es una señal de alarma."
+        }
+      ],
+      "explicacion": "En un adaptador no hay negocio, solo traducción y detalles técnicos. Las reglas viven dentro del hexágono, y el puerto ofrece operaciones en lenguaje de negocio que el adaptador se limita a ejecutar."
+    },
+    {
+      "id": "d4-e14",
+      "tipo": "cazar",
+      "concepto": "d4-acl",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Marca las líneas que no deberían estar en este adaptador de salida (imports de Spring y del JDK omitidos).",
+      "contexto": "infrastructure/adapter/out/payment/StripeLikePasarelaAdapter.java",
+      "codigo": "package com.curso.pedidos.infrastructure.adapter.out.payment;\n\nimport com.curso.pedidos.application.port.out.PasarelaDePago;\nimport com.curso.pedidos.application.port.out.ResultadoPago;\nimport com.curso.pedidos.domain.model.Dinero;\nimport com.curso.pedidos.domain.model.PedidoId;\nimport com.curso.pedidos.infrastructure.adapter.out.persistence.*;\n\npublic class StripeLikePasarelaAdapter implements PasarelaDePago {\n\n    private final RestClient restClient;\n    private final PedidoJpaRepository pedidos;\n\n    @Override\n    public ResultadoPago cobrar(PedidoId pedidoId, Dinero importe) {\n        if (superaMilEuros(importe)) return cobrarEnDosPlazos(importe);\n        var request = new CobroRequest(aCentimos(importe), moneda(importe),\n                pedidoId.valor().toString());\n        return enviar(request);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 7,
+          "porque": "El adaptador de pagos importa el de persistencia: los adaptadores de salida no dependen entre sí."
+        },
+        {
+          "linea": 12,
+          "porque": "Si necesita un dato del pedido, se lo pasa el caso de uso como parámetro; no lo va a buscar a la base de datos."
+        },
+        {
+          "linea": 16,
+          "porque": "Regla de negocio dentro del adaptador. Cuántos cobros se hacen se decide dentro del hexágono."
+        }
+      ],
+      "explicacion": "Un adaptador puede importar su puerto y el dominio: esa dependencia apunta hacia dentro. Lo que no puede es apoyarse en otro adaptador ni contener reglas de negocio: traduce, no decide."
+    },
+    {
+      "id": "d4-e15",
+      "tipo": "clasificar",
+      "concepto": "d4-acl",
+      "dificultad": 3,
+      "enClase": true,
+      "enunciado": "¿A quién le corresponde cada responsabilidad?",
+      "categorias": [
+        {
+          "id": "dominio",
+          "nombre": "Dominio (`Pedido`)"
+        },
+        {
+          "id": "caso",
+          "nombre": "Caso de uso"
+        },
+        {
+          "id": "adaptador",
+          "nombre": "Adaptador de salida"
+        },
+        {
+          "id": "raiz",
+          "nombre": "Composition root"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Impedir que se confirme un pedido sin líneas",
+          "categoria": "dominio",
+          "porque": "Es una invariante: la protege el agregado dentro de `confirmar()`."
+        },
+        {
+          "texto": "Buscar el pedido, llamar a `confirmar()` y guardarlo",
+          "categoria": "caso",
+          "porque": "Orquestar: buscar, llamar al dominio y guardar."
+        },
+        {
+          "texto": "Llamar a `pedido.cancelar()` cuando el pago vuelve `Rechazado`",
+          "categoria": "caso",
+          "porque": "El adaptador informa del rechazo; reaccionar a él es cosa de la aplicación."
+        },
+        {
+          "texto": "Decidir si un email fallido tumba la confirmación",
+          "categoria": "caso",
+          "porque": "El adaptador solo lanza `NotificacionFallidaException`; qué hacer con ella lo decide el caso de uso."
+        },
+        {
+          "texto": "Convertir `Dinero` a céntimos para el proveedor",
+          "categoria": "adaptador",
+          "porque": "Traducción del dominio al modelo técnico."
+        },
+        {
+          "texto": "Traducir `MailException` a `NotificacionFallidaException`",
+          "categoria": "adaptador",
+          "porque": "Ninguna excepción técnica sale del adaptador sin traducir."
+        },
+        {
+          "texto": "Elegir entre `KafkaPublicadorDeEventos` y el publicador en memoria",
+          "categoria": "raiz",
+          "porque": "El entorno elige el adaptador; lo hace la configuración."
+        },
+        {
+          "texto": "Crear `ConfirmarPedidoService` pasándole sus puertos",
+          "categoria": "raiz",
+          "porque": "Solo la composition root conoce las implementaciones concretas."
+        }
+      ],
+      "explicacion": "El dominio protege las reglas; el caso de uso orquesta y reacciona a lo que devuelven los puertos; el adaptador traduce sin decidir; y la composition root crea y conecta las piezas."
+    },
+    {
+      "id": "d4-e16",
+      "tipo": "vf",
+      "concepto": "d4-dos-modelos",
+      "dificultad": 1,
+      "afirmacion": "En un CRUD simple sin invariantes relevantes, el material acepta usar un único modelo en lugar de mantener por separado el modelo de dominio y la entidad JPA.",
+      "respuesta": true,
+      "explicacion": "Dos modelos y un mapper tienen un precio, que compensa cuando el dominio tiene invariantes reales, como `Pedido`. En un CRUD simple un único modelo es una alternativa pragmática válida: hexagonal no siempre es la respuesta."
+    },
+    {
+      "id": "d4-e17",
+      "tipo": "cazar",
+      "concepto": "d4-dos-modelos",
+      "dificultad": 1,
+      "enClase": true,
+      "enunciado": "Marca las líneas que no deberían estar en el agregado `Pedido`.",
+      "contexto": "domain/model/Pedido.java",
+      "codigo": "package com.curso.pedidos.domain.model;\n\nimport jakarta.persistence.*;\nimport java.util.ArrayList;\nimport java.util.List;\n\n@Entity\npublic class Pedido {\n\n    @Id\n    private PedidoId id;\n    private EstadoPedido estado;\n    private final List<LineaPedido> lineas = new ArrayList<>();\n\n    public void setEstado(EstadoPedido estado) { this.estado = estado; }\n\n    public void confirmar() {\n        if (lineas.isEmpty()) {\n            throw new PedidoException(\"No se confirma un pedido vacío\");\n        }\n        this.estado = EstadoPedido.CONFIRMADO;\n    }\n}",
+      "culpables": [
+        {
+          "linea": 3,
+          "porque": "El dominio pasa a depender de JPA: ya no compila sin él y la regla de dependencia está rota."
+        },
+        {
+          "linea": 7,
+          "porque": "Convierte el agregado en modelo de tablas. Ese papel es de `PedidoJpaEntity`, en el adaptador de persistencia."
+        },
+        {
+          "linea": 10,
+          "porque": "Otra anotación de persistencia dentro del dominio: cómo se guarda el id es cosa del adaptador."
+        },
+        {
+          "linea": 15,
+          "porque": "Un setter público salta las invariantes: permite poner `CONFIRMADO` en un pedido vacío. El estado se cambia con `confirmar()`."
+        }
+      ],
+      "explicacion": "El dominio es Java puro: sin imports ni anotaciones de JPA. Y una entidad se modifica con métodos de negocio (`confirmar()`), no con setters que permiten saltarse las invariantes."
+    },
+    {
+      "id": "d4-e18",
+      "tipo": "multi",
+      "concepto": "d4-dos-modelos",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "Hay que renombrar la columna `creado_en` de la tabla `pedidos` a `fecha_alta`. En la versión hexagonal, con dos modelos y un mapper, ¿qué hay que tocar?",
+      "opciones": [
+        {
+          "texto": "Una nueva migración del esquema",
+          "correcta": true,
+          "porque": "El cambio nace en la base de datos y se versiona con el resto del esquema."
+        },
+        {
+          "texto": "`PedidoJpaEntity` (el nombre de columna del campo)",
+          "correcta": true,
+          "porque": "Es el modelo de tablas: cambia cuando cambia el esquema."
+        },
+        {
+          "texto": "`Pedido` (el agregado)",
+          "porque": "El dominio no sabe cómo se llaman las columnas: `creadoEn()` sigue igual."
+        },
+        {
+          "texto": "`PedidoRepository` (el puerto)",
+          "porque": "Su firma habla de `Pedido` y de `PedidoId`, no de columnas."
+        },
+        {
+          "texto": "`PedidoResponse` (el DTO del controlador)",
+          "porque": "El JSON de la API es otro modelo independiente: no se entera."
+        },
+        {
+          "texto": "`PedidoEventoMensaje` (el contrato del topic)",
+          "porque": "El mensaje de integración tiene sus propios campos y su propia versión."
+        }
+      ],
+      "explicacion": "Cada modelo cambia por su propia razón, y un cambio de esquema se queda en el adaptador de persistencia. Cuando una sola entidad JPA hace a la vez de tabla, de DTO y de evento, tocar la tabla puede acabar rompiendo la API y el topic."
+    },
+    {
+      "id": "d4-e19",
+      "tema": "entity-en-el-dominio",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-dos-modelos",
+      "dificultad": 3,
+      "enClase": true,
+      "pregunta": "Un equipo decide, a sabiendas, anotar `Pedido` con `@Entity` para ahorrarse el mapper. ¿Qué tiene que seguir cumpliéndose para que no acabe en un «hexágono a medias»?",
+      "opciones": [
+        {
+          "texto": "Que la lógica de negocio siga en esa entidad (`confirmar()`) y no en los servicios",
+          "correcta": true,
+          "porque": "Anotar el dominio puede aceptarse como decisión pragmática; lo que no aporta nada es un modelo anémico con la lógica repartida por los servicios."
+        },
+        {
+          "texto": "Que la entidad exponga setters públicos, para que Hibernate y los servicios puedan modificarla",
+          "porque": "Los setters saltan las invariantes: `setEstado(CONFIRMADO)` permitiría confirmar un pedido vacío."
+        },
+        {
+          "texto": "Que el puerto `PedidoRepository` extienda `JpaRepository`, puesto que el modelo ya es JPA",
+          "porque": "Eso mete Spring Data en la aplicación y elimina el adaptador: es otra fuga más, no una consecuencia obligada."
+        },
+        {
+          "texto": "Que los value objects se cambien por tipos primitivos, que es lo que JPA mapea mejor",
+          "porque": "Perder `PedidoId` o `Dinero` es justo uno de los daños de anotar el dominio, no un requisito."
+        }
+      ],
+      "explicacion": "Anotar el dominio con JPA lo «infecta», pero puede aceptarse como decisión pragmática tomada a sabiendas. Lo que no tiene sentido es el hexágono a medias: `@Entity` en el dominio y la lógica en los servicios suma costes sin aportar nada."
+    },
+    {
+      "id": "d4-e20",
+      "tipo": "ordenar",
+      "concepto": "d4-dos-modelos",
+      "dificultad": 3,
+      "enunciado": "Heredas un `Pedido` anotado con `@Entity` en el dominio. Ordena los pasos para separar los dos modelos sin que el proyecto deje de compilar ni de funcionar en ningún paso.",
+      "pasos": [
+        "Crear `PedidoJpaEntity` en `infrastructure.adapter.out.persistence`, con las anotaciones JPA",
+        "Escribir `PedidoPersistenceMapper`, apoyado en una nueva factoría `Pedido.reconstituir(...)`",
+        "Hacer que `PedidoPersistenceAdapter` implemente `PedidoRepository` usando entidad, mapper y Spring Data",
+        "Quitar de `Pedido` el `@Entity`, el constructor vacío y los setters",
+        "Activar la regla ArchUnit «el dominio no depende de `jakarta.persistence`»"
+      ],
+      "explicacion": "Primero se construye el modelo de persistencia y la traducción; solo cuando el adaptador ya no necesita que `Pedido` sea una entidad JPA se limpia el dominio. La regla ArchUnit va al final, para que el problema no vuelva."
+    },
+    {
+      "id": "d4-e21",
+      "tipo": "emparejar",
+      "concepto": "d4-adaptador-jpa",
+      "dificultad": 1,
+      "enunciado": "Une cada pieza de la persistencia con su papel.",
+      "pares": [
+        {
+          "izq": "`PedidoRepository`",
+          "der": "Puerto: lo que el caso de uso necesita, en lenguaje de negocio"
+        },
+        {
+          "izq": "`PedidoPersistenceAdapter`",
+          "der": "Implementa el puerto y orquesta: mapea, guarda y mapea de vuelta"
+        },
+        {
+          "izq": "`PedidoJpaEntity`",
+          "der": "Modelo de tablas: lo que quiere Hibernate"
+        },
+        {
+          "izq": "`PedidoJpaRepository`",
+          "der": "Acceso a datos generado por Spring Data; detalle interno"
+        },
+        {
+          "izq": "`PedidoPersistenceMapper`",
+          "der": "Traduce entre el modelo de dominio y el modelo JPA"
+        }
+      ],
+      "explicacion": "El puerto es del hexágono; las otras cuatro piezas viven en `infrastructure.adapter.out.persistence`. El repositorio de Spring Data no es el puerto: es una herramienta que el adaptador usa por dentro."
+    },
+    {
+      "id": "d4-e22",
+      "tipo": "huecos",
+      "concepto": "d4-adaptador-jpa",
+      "dificultad": 1,
+      "enunciado": "Completa el adaptador de persistencia.",
+      "codigo": "package com.curso.pedidos.{{1}};\n\nclass PedidoPersistenceAdapter implements {{2}} {\n\n    private final {{3}} jpaRepository;\n    private final PedidoPersistenceMapper mapper;\n\n    @Override\n    public Optional<Pedido> buscarPorId(PedidoId id) {\n        return jpaRepository.findById(id.valor())\n                .map(mapper::{{4}});\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "infrastructure.adapter.out.persistence",
+          "distractores": [
+            "application.port.out",
+            "application.service",
+            "domain.model"
+          ],
+          "porque": "El adaptador es infraestructura. En `application.port.out` vive el puerto que implementa."
+        },
+        "2": {
+          "correcta": "PedidoRepository",
+          "distractores": [
+            "PedidoJpaRepository",
+            "JpaRepository",
+            "ConfirmarPedidoUseCase"
+          ],
+          "porque": "Implementa el puerto de salida del hexágono. El repositorio de Spring Data lo usa por dentro; no lo implementa."
+        },
+        "3": {
+          "correcta": "PedidoJpaRepository",
+          "distractores": [
+            "PedidoRepository",
+            "InMemoryPedidoRepository",
+            "ConfirmarPedidoService"
+          ],
+          "porque": "El cliente técnico del adaptador: el repositorio que genera Spring Data."
+        },
+        "4": {
+          "correcta": "aDominio",
+          "distractores": [
+            "aEntidad",
+            "aResponse"
+          ],
+          "porque": "El puerto devuelve `Pedido`, nunca `PedidoJpaEntity`: del adaptador hacia dentro solo sale dominio."
+        }
+      },
+      "explicacion": "El adaptador vive en infraestructura, implementa el puerto del hexágono, usa Spring Data como cliente técnico y siempre devuelve objetos de dominio."
+    },
+    {
+      "id": "d4-e23",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-adaptador-jpa",
+      "dificultad": 1,
+      "pregunta": "¿Por qué `PedidoRepository extends JpaRepository<PedidoJpaEntity, UUID>` rompe la arquitectura hexagonal?",
+      "opciones": [
+        {
+          "texto": "El puerto hereda métodos técnicos y la aplicación pasa a depender de Spring Data",
+          "correcta": true,
+          "porque": "Además el adaptador desaparece: ya no hay nada que traducir y el caso de uso ve `PedidoJpaEntity`."
+        },
+        {
+          "texto": "El nombre engaña: debería llamarse `PedidoJpaRepository` para avisar de que detrás hay JPA",
+          "porque": "Al revés: un puerto nunca lleva nombre de tecnología. Y renombrarlo no quita la dependencia de Spring Data."
+        },
+        {
+          "texto": "Los repositorios van por tabla, y así faltaría otro puerto para las líneas del pedido",
+          "porque": "Los puertos se diseñan por agregado: las líneas se guardan con su `Pedido`. El problema es de qué depende el puerto."
+        },
+        {
+          "texto": "El servicio ya no podría recibirlo por constructor y tendría que usar `@Autowired`",
+          "porque": "La inyección por constructor funciona igual. Lo que cambia es que un contrato del negocio extiende una interfaz del framework."
+        }
+      ],
+      "explicacion": "`JpaRepository` es un detalle del adaptador (`PedidoJpaRepository`). El puerto `PedidoRepository` es una interfaz propia de `application.port.out` con los métodos que el negocio necesita, y quien lo conecta con Spring Data es `PedidoPersistenceAdapter`."
+    },
+    {
+      "id": "d4-e24",
+      "tipo": "test",
+      "concepto": "d4-adaptador-jpa",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "`PedidoPersistenceMapper` tiene que convertir en un `Pedido` una `PedidoJpaEntity` que está en estado `CONFIRMADO` y tiene dos líneas. ¿Cómo debe construirlo?",
+      "opciones": [
+        {
+          "texto": "Con `Pedido.reconstituir(...)`, pasándole el id, las líneas y el estado ya guardados",
+          "correcta": true,
+          "porque": "Reconstruye el agregado tal como estaba, sin validar transiciones ni generar eventos, y su nombre deja claro que no es para pedidos nuevos."
+        },
+        {
+          "texto": "Con `Pedido.crear(...)` y después `anadirLinea(...)` y `confirmar()` hasta igualar el estado",
+          "porque": "`crear` daría un id nuevo, y repetir `confirmar()` volvería a generar `PedidoConfirmado` cada vez que se lee el pedido."
+        },
+        {
+          "texto": "Con un constructor vacío y setters públicos en `Pedido`, reservados por convención al mapper",
+          "porque": "Unos setters «solo para el mapper» los puede usar cualquiera: el agregado deja de proteger sus invariantes."
+        },
+        {
+          "texto": "Por reflexión sobre los campos privados de `Pedido`, sin añadir nada al dominio",
+          "porque": "Es frágil y oculta la intención. El material lo señala como trampa frente a una factoría con nombre explícito."
+        }
+      ],
+      "explicacion": "Crear y rehidratar son cosas distintas. `crear` es la factoría de negocio: asigna id y estado inicial, y de las operaciones de negocio nacen los eventos. `reconstituir` solo devuelve a memoria lo que ya estaba guardado, sin saltarse ni romper invariantes."
+    },
+    {
+      "id": "d4-e25",
+      "tipo": "multi",
+      "concepto": "d4-adaptador-jpa",
+      "dificultad": 2,
+      "pregunta": "Hace falta una operación nueva en el puerto de salida de pedidos: `List<Pedido> buscarPorCliente(ClienteId clienteId)`. `PedidoJpaRepository` ya tiene `findByClienteId`. ¿Qué ficheros hay que tocar para que todo compile y funcione?",
+      "opciones": [
+        {
+          "texto": "`PedidoRepository` (el puerto)",
+          "correcta": true,
+          "porque": "Ahí se declara la nueva necesidad, con tipos del dominio."
+        },
+        {
+          "texto": "`PedidoPersistenceAdapter`",
+          "correcta": true,
+          "porque": "Implementa el puerto: delega en `findByClienteId` y mapea cada entidad a `Pedido`."
+        },
+        {
+          "texto": "`InMemoryPedidoRepository` (el fake de los tests)",
+          "correcta": true,
+          "porque": "También implementa el puerto: un método nuevo obliga a todos sus adaptadores, fakes incluidos."
+        },
+        {
+          "texto": "`PedidoJpaEntity`",
+          "porque": "El esquema no cambia: la columna del cliente ya existe."
+        },
+        {
+          "texto": "`Pedido` (el agregado)",
+          "porque": "Buscar por cliente es acceso a datos, no una regla del agregado."
+        },
+        {
+          "texto": "`ConfirmarPedidoService`",
+          "porque": "No usa el método nuevo: depende de la interfaz y no necesita ningún cambio."
+        }
+      ],
+      "explicacion": "Un puerto es un contrato: ampliarlo obliga a todas sus implementaciones, incluidos los fakes de los tests. El dominio y los casos de uso que no usan el método nuevo ni se enteran."
+    },
+    {
+      "id": "d4-e26",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-rechazo-vs-fallo",
+      "dificultad": 1,
+      "pregunta": "La pasarela de pago responde HTTP 402 porque la tarjeta no tiene saldo. ¿Qué debe hacer `StripeLikePasarelaAdapter`?",
+      "opciones": [
+        {
+          "texto": "Devolver `ResultadoPago.Rechazado`, porque es una respuesta de negocio válida de la pasarela",
+          "correcta": true,
+          "porque": "Sabemos lo que ha pasado. El adaptador lo cuenta como valor y el caso de uso decide qué hacer."
+        },
+        {
+          "texto": "Lanzar `PasarelaDePagoNoDisponibleException` para que se reintente el cobro",
+          "porque": "Esa excepción es para fallos técnicos (503, timeout). Reintentar no arregla una tarjeta sin saldo."
+        },
+        {
+          "texto": "Dejar que el `HttpClientErrorException` llegue al caso de uso, que mira el código",
+          "porque": "Es una fuga de abstracción: los códigos HTTP no deben aparecer en la lógica de aplicación."
+        },
+        {
+          "texto": "Llamar a `pedido.cancelar()`, ya que un pedido sin cobro no puede continuar",
+          "porque": "Eso es una decisión de negocio. El adaptador traduce; cancelar o no lo decide el caso de uso."
+        }
+      ],
+      "explicacion": "Rechazo no es fallo. Lo que es una respuesta de negocio se devuelve como valor (`ResultadoPago`); lo que es un problema técnico se lanza como excepción del puerto. En ningún caso el caso de uso ve códigos HTTP."
+    },
+    {
+      "id": "d4-e27",
+      "tipo": "vf",
+      "concepto": "d4-rechazo-vs-fallo",
+      "dificultad": 2,
+      "afirmacion": "Si la llamada a la pasarela de pago acaba en timeout, lo prudente es que el adaptador devuelva `ResultadoPago.Rechazado` para que el caso de uso cancele el pedido.",
+      "respuesta": false,
+      "explicacion": "Un timeout es una incógnita: no sabemos si se cobró. Devolver `Rechazado` (el típico `catch (Exception e)`) convierte un fallo técnico en una decisión de negocio falsa. Se lanza `PasarelaDePagoNoDisponibleException` y se reintenta o se aborta."
+    },
+    {
+      "id": "d4-e28",
+      "tipo": "clasificar",
+      "concepto": "d4-rechazo-vs-fallo",
+      "dificultad": 2,
+      "enunciado": "Los adaptadores HTTP de pagos y de catálogo reciben estas respuestas. ¿En qué traduce cada una el adaptador?",
+      "categorias": [
+        {
+          "id": "valor",
+          "nombre": "Un valor: sabemos qué ha pasado"
+        },
+        {
+          "id": "excepcion",
+          "nombre": "Excepción del puerto: fallo técnico"
+        },
+        {
+          "id": "bug",
+          "nombre": "`IllegalStateException`: bug nuestro"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Pagos: 200, todo bien, con estado `succeeded`",
+          "categoria": "valor",
+          "porque": "`ResultadoPago.Aprobado`."
+        },
+        {
+          "texto": "Pagos: 402, la tarjeta no tiene saldo",
+          "categoria": "valor",
+          "porque": "`ResultadoPago.Rechazado`: sabemos qué ha pasado."
+        },
+        {
+          "texto": "Catálogo: 404, ese producto no existe",
+          "categoria": "valor",
+          "porque": "`Optional.empty()`: no es un error, es «no existe»."
+        },
+        {
+          "texto": "Pagos: 503, la pasarela está caída",
+          "categoria": "excepcion",
+          "porque": "`PasarelaDePagoNoDisponibleException`: fallo técnico."
+        },
+        {
+          "texto": "Pagos: timeout, la respuesta no llega a tiempo",
+          "categoria": "excepcion",
+          "porque": "No sabemos si se cobró: es una incógnita, no una respuesta."
+        },
+        {
+          "texto": "Pagos: 429, demasiadas peticiones, prueba más tarde",
+          "categoria": "excepcion",
+          "porque": "`PasarelaDePagoNoDisponibleException`: ahora no nos atiende, pero más tarde sí. Se puede reintentar."
+        },
+        {
+          "texto": "Catálogo: 503, el catálogo está caído",
+          "categoria": "excepcion",
+          "porque": "`CatalogoNoDisponibleException`: el catálogo está caído, no es que el producto no exista."
+        },
+        {
+          "texto": "Pagos: 401, la pasarela no acepta nuestra API key",
+          "categoria": "bug",
+          "porque": "La configuración es nuestra: `IllegalStateException` y alerta. Reintentar no arregla una clave mala."
+        },
+        {
+          "texto": "Pagos: 400, la petición que hemos montado está mal formada",
+          "categoria": "bug",
+          "porque": "Contrato roto por nuestra parte: el bug seguirá ahí en el siguiente intento."
+        }
+      ],
+      "explicacion": "Lo que es una respuesta se devuelve como valor para que el caso de uso decida. Lo que es una incógnita se lanza como excepción del puerto. Y lo que es culpa nuestra (contrato o configuración) no se disfraza de ninguna de las dos: salta como bug y no se reintenta."
+    },
+    {
+      "id": "d4-e29",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-resiliencia",
+      "dificultad": 2,
+      "pregunta": "El primer intento de cobro llegó a la pasarela, pero la respuesta se perdió por un timeout y el decorador de reintentos vuelve a llamar. ¿Qué evita que el cliente pague dos veces?",
+      "opciones": [
+        {
+          "texto": "La cabecera `Idempotency-Key` con el id del pedido, que el proveedor reconoce como ya cobrada",
+          "correcta": true,
+          "porque": "Reintentar solo es seguro si la operación es idempotente. Con la misma clave, el proveedor no cobra otra vez."
+        },
+        {
+          "texto": "El timeout de lectura: al cortarse la conexión, la pasarela deshace el primer cobro",
+          "porque": "Un timeout solo significa que dejamos de esperar. El cobro puede haberse hecho igualmente."
+        },
+        {
+          "texto": "El `@Version` de `PedidoJpaEntity`, que detecta la segunda escritura concurrente",
+          "porque": "El bloqueo optimista protege nuestra tabla, no la cuenta del cliente en un sistema externo."
+        },
+        {
+          "texto": "Que el decorador solo reintenta si la pasarela devuelve `ResultadoPago.Rechazado`",
+          "porque": "Es al revés: un `Rechazado` nunca se reintenta. Se reintentan los fallos técnicos, y por eso hace falta idempotencia."
+        }
+      ],
+      "explicacion": "Reintentar solo es seguro si la operación es idempotente. En `cobrar` se consigue enviando el id del pedido como clave de idempotencia: el proveedor no cobra dos veces la misma clave."
+    },
+    {
+      "id": "d4-e30",
+      "tipo": "multi",
+      "concepto": "d4-resiliencia",
+      "dificultad": 2,
+      "pregunta": "`PasarelaDePagoConReintentos` envuelve al adaptador de pagos. ¿Ante cuáles de estas situaciones debe reintentar el cobro?",
+      "opciones": [
+        {
+          "texto": "La pasarela no responde y salta el timeout de lectura",
+          "correcta": true,
+          "porque": "Fallo técnico: el adaptador lanza `PasarelaDePagoNoDisponibleException`, la única que se reintenta."
+        },
+        {
+          "texto": "La pasarela responde HTTP 503 (servicio no disponible)",
+          "correcta": true,
+          "porque": "Indisponibilidad temporal, traducida a `PasarelaDePagoNoDisponibleException`."
+        },
+        {
+          "texto": "La pasarela responde HTTP 429 (demasiadas peticiones)",
+          "correcta": true,
+          "porque": "Demasiadas peticiones: se trata como no disponible y tiene sentido volver a intentarlo tras una espera."
+        },
+        {
+          "texto": "La pasarela responde HTTP 402 (pago rechazado) con `card_declined`",
+          "porque": "Es un `Rechazado`, una respuesta de negocio: la tarjeta seguirá sin saldo."
+        },
+        {
+          "texto": "La pasarela responde HTTP 400 (petición mal formada)",
+          "porque": "Es un error nuestro, de contrato o de configuración: el bug seguirá ahí en el siguiente intento."
+        },
+        {
+          "texto": "La pasarela responde HTTP 200 (correcto) con un estado distinto de `succeeded`",
+          "porque": "El adaptador lo traduce a `Rechazado`: es una respuesta, no un fallo."
+        }
+      ],
+      "explicacion": "Solo se reintentan los fallos técnicos, en un único nivel y con clave de idempotencia. Un rechazo es una respuesta definitiva y un 4xx de contrato es un bug: reintentarlos solo multiplica las peticiones."
+    },
+    {
+      "id": "d4-e31",
+      "tipo": "huecos",
+      "concepto": "d4-resiliencia",
+      "dificultad": 2,
+      "enunciado": "Completa el decorador que añade reintentos al cobro.",
+      "codigo": "/** Misma interfaz, añade reintentos (patrón Decorator). */\npublic class PasarelaDePagoConReintentos implements {{1}} {\n\n    // debe poder envolver igual al adaptador HTTP que al fake\n    private final {{2}} delegada;\n\n    @Override\n    public ResultadoPago cobrar(PedidoId pedidoId, Dinero importe) {\n        // reintenta solo ante: {{3}}\n        return conReintentos(() -> delegada.cobrar(pedidoId, importe));\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PasarelaDePago",
+          "distractores": [
+            "PagarPedidoUseCase",
+            "StripeLikePasarelaAdapter",
+            "RestClient"
+          ],
+          "porque": "Un decorador implementa la misma interfaz que envuelve: para el caso de uso es una `PasarelaDePago` más."
+        },
+        "2": {
+          "correcta": "PasarelaDePago",
+          "distractores": [
+            "StripeLikePasarelaAdapter",
+            "PagarPedidoService",
+            "RestClient"
+          ],
+          "porque": "Depende del puerto, no de un adaptador concreto: así envuelve igual al adaptador HTTP que al fake."
+        },
+        "3": {
+          "correcta": "PasarelaDePagoNoDisponibleException",
+          "distractores": [
+            "ResultadoPago.Rechazado",
+            "IllegalStateException (HTTP 400)",
+            "cualquier RuntimeException"
+          ],
+          "porque": "Solo los fallos técnicos. Un rechazo seguirá rechazado y un 400 seguirá siendo un bug."
+        }
+      },
+      "explicacion": "La resiliencia se añade envolviendo el adaptador con un decorador que implementa el mismo puerto: el adaptador sigue siendo sencillo, el caso de uso no se entera y la política de reintentos está en un único sitio."
+    },
+    {
+      "id": "d4-e32",
+      "tipo": "dependencia",
+      "concepto": "d4-resiliencia",
+      "dificultad": 3,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "PasarelaDePagoConReintentos"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PasarelaDePago"
+      },
+      "permitida": true,
+      "explicacion": "El decorador implementa el puerto y además recibe otra `PasarelaDePago` a la que delega. Un adaptador puede depender de un puerto, también para recibirlo; lo que no puede es depender de otro adaptador concreto."
+    },
+    {
+      "id": "d4-e33",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-fakes-y-perfiles",
+      "dificultad": 1,
+      "pregunta": "En el portátil del desarrollador no hay servidor SMTP. ¿Cuál es la solución hexagonal para que confirmar un pedido funcione en local?",
+      "opciones": [
+        {
+          "texto": "Otro adaptador del mismo puerto (`LogNotificadorAdapter`) y que la configuración elija",
+          "correcta": true,
+          "porque": "Un puerto, muchos adaptadores: la composition root cablea uno u otro según el perfil y el caso de uso ni se entera."
+        },
+        {
+          "texto": "Un `if (\"dev\".equals(entorno))` en `EmailNotificadorAdapter` que se salte el envío",
+          "porque": "Mezcla despliegue con envío, deja sin probar el camino real y obliga a tocar cada adaptador al añadir un entorno."
+        },
+        {
+          "texto": "Que `ConfirmarPedidoService` consulte el perfil activo y no llame al notificador",
+          "porque": "El caso de uso no pregunta en qué entorno está; además metería Spring en la capa de aplicación."
+        },
+        {
+          "texto": "Capturar la excepción de conexión en el adaptador de email y seguir como si nada",
+          "porque": "Ocultaría también los fallos reales de producción, y en local seguiría ejecutándose un código que no puede funcionar."
+        }
+      ],
+      "explicacion": "Dos adaptadores distintos para el mismo puerto y que la composition root elija cuál cablear, por perfil o por propiedad. El código nunca pregunta en qué entorno está."
+    },
+    {
+      "id": "d4-e34",
+      "tipo": "vf",
+      "concepto": "d4-fakes-y-perfiles",
+      "dificultad": 1,
+      "afirmacion": "Un fake como `InMemoryPublicadorDeEventos` es lo mismo que un mock: un objeto generado por Mockito para verificar que se llamó a `publicar`.",
+      "respuesta": false,
+      "explicacion": "Un fake es una implementación de verdad del puerto, simple y determinista: guarda los eventos en una lista. Un mock es un objeto generado que verifica interacciones. Con fakes el test se lee sin Mockito y el mismo adaptador sirve para el perfil local."
+    },
+    {
+      "id": "d4-e35",
+      "tipo": "clasificar",
+      "concepto": "d4-fakes-y-perfiles",
+      "dificultad": 1,
+      "enunciado": "¿Qué tipo de doble es cada uno?",
+      "categorias": [
+        {
+          "id": "mock",
+          "nombre": "Mock"
+        },
+        {
+          "id": "fake",
+          "nombre": "Fake"
+        },
+        {
+          "id": "stub",
+          "nombre": "Stub"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`mock(NotificadorPedidos.class)` y después `verify(...)` para comprobar la llamada",
+          "categoria": "mock",
+          "porque": "Objeto generado por Mockito que verifica una interacción."
+        },
+        {
+          "texto": "`mock(JavaMailSender.class)` con un captor para inspeccionar el mensaje enviado",
+          "categoria": "mock",
+          "porque": "Generado por Mockito; el captor sirve para inspeccionar la llamada que recibió."
+        },
+        {
+          "texto": "`InMemoryPedidoRepository`, que guarda los pedidos en un `Map`",
+          "categoria": "fake",
+          "porque": "Implementación real del puerto, simplificada: guarda y recupera de verdad."
+        },
+        {
+          "texto": "`LogNotificadorAdapter`, que escribe el aviso en el log en vez de enviarlo",
+          "categoria": "fake",
+          "porque": "Un adaptador de verdad del puerto, trivial y determinista; sirve también en local."
+        },
+        {
+          "texto": "`InMemoryPublicadorDeEventos`, que acumula lo publicado en una lista",
+          "categoria": "fake",
+          "porque": "Implementa el puerto de verdad y deja consultar lo publicado."
+        },
+        {
+          "texto": "Una `PasarelaDePago` de test que devuelve siempre `Aprobado`",
+          "categoria": "stub",
+          "porque": "Respuesta fija, sin comportamiento propio: solo lleva el test por un camino."
+        },
+        {
+          "texto": "Un `CatalogoProductos` que devuelve siempre el mismo `Producto`",
+          "categoria": "stub",
+          "porque": "Respuesta fija: es el ejemplo de stub que da el material."
+        }
+      ],
+      "explicacion": "Mock: objeto generado que verifica interacciones («¿se llamó a publicar?»). Fake: implementación real y simplificada del puerto, útil en tests, en local y en demos. Stub: devuelve respuestas fijas."
+    },
+    {
+      "id": "d4-e36",
+      "tipo": "cazar",
+      "concepto": "d4-fakes-y-perfiles",
+      "dificultad": 2,
+      "enunciado": "Marca las líneas que no deberían estar en este adaptador de email (imports omitidos).",
+      "contexto": "infrastructure/adapter/out/notification/EmailNotificadorAdapter.java",
+      "codigo": "package com.curso.pedidos.infrastructure.adapter.out.notification;\n\npublic class EmailNotificadorAdapter implements NotificadorPedidos {\n\n    @Value(\"${app.entorno}\") String entorno;\n    private final JavaMailSender mailSender;\n\n    @Override\n    public void notificarConfirmacion(Pedido pedido, Email destinatario) {\n        if (\"dev\".equals(entorno) || \"test\".equals(entorno)) return;\n        var mensaje = new SimpleMailMessage();\n        mensaje.setTo(destinatario.valor());\n        mensaje.setSubject(\"Pedido \" + pedido.id().valor() + \" confirmado\");\n        try {\n            mailSender.send(mensaje);\n        } catch (MailException e) {\n            throw new NotificacionFallidaException(\"Email no enviado\", e);\n        }\n    }\n}",
+      "culpables": [
+        {
+          "linea": 5,
+          "porque": "El adaptador no tiene por qué saber en qué entorno se ejecuta: este dato solo existe para alimentar el `if` de más abajo."
+        },
+        {
+          "linea": 10,
+          "porque": "Lógica de despliegue mezclada con el envío: el camino real queda sin probar y cada entorno nuevo obliga a editar el adaptador."
+        }
+      ],
+      "explicacion": "El adaptador de email solo sabe enviar emails. Que en local no se envíen se resuelve con otro adaptador del mismo puerto (`LogNotificadorAdapter`) elegido por la configuración, no con un `if` de entorno."
+    },
+    {
+      "id": "d4-e37",
+      "tipo": "dependencia",
+      "concepto": "d4-mensaje-integracion",
+      "dificultad": 1,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "PedidoConfirmado"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoEventoMensaje"
+      },
+      "permitida": false,
+      "explicacion": "El evento de dominio no sabe cómo se publica. Es el adaptador `KafkaPublicadorDeEventos` quien conoce los dos tipos y traduce el evento interno al mensaje de integración del topic. El dominio no depende de nada de fuera."
+    },
+    {
+      "id": "d4-e38",
+      "tipo": "vf",
+      "concepto": "d4-mensaje-integracion",
+      "dificultad": 2,
+      "afirmacion": "Que un fallo al enviar el email de confirmación tumbe o no la confirmación del pedido es una decisión del caso de uso, no de `EmailNotificadorAdapter`.",
+      "respuesta": true,
+      "explicacion": "El adaptador solo traduce `MailException` a `NotificacionFallidaException`, una excepción del puerto. Qué hacer con ella (normalmente, no tumbar la confirmación) lo decide la aplicación."
+    },
+    {
+      "id": "d4-e39",
+      "tipo": "huecos",
+      "concepto": "d4-mensaje-integracion",
+      "dificultad": 2,
+      "enunciado": "Completa el adaptador que publica en Kafka.",
+      "codigo": "package com.curso.pedidos.infrastructure.adapter.out.messaging;\n\npublic class KafkaPublicadorDeEventos implements {{1}} {\n\n    private final KafkaTemplate<String, Object> kafkaTemplate;\n\n    @Override\n    public void publicar({{2}} evento) {\n        var mensaje = new {{3}}(tipoDe(evento), 1,\n                evento.pedidoId().valor().toString(),\n                evento.ocurridoEn());\n        kafkaTemplate.send(TOPIC, mensaje.pedidoId(), mensaje);\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PublicadorDeEventos",
+          "distractores": [
+            "KafkaPort",
+            "NotificadorPedidos",
+            "ConfirmarPedidoUseCase"
+          ],
+          "porque": "El puerto se llama por lo que necesita el negocio, publicar eventos, no por la tecnología que hay detrás."
+        },
+        "2": {
+          "correcta": "EventoDeDominio",
+          "distractores": [
+            "PedidoEventoMensaje",
+            "PedidoJpaEntity",
+            "ProducerRecord"
+          ],
+          "porque": "El puerto habla en tipos del dominio: el caso de uso no sabe que detrás hay Kafka."
+        },
+        "3": {
+          "correcta": "PedidoEventoMensaje",
+          "distractores": [
+            "PedidoConfirmado",
+            "EventoDeDominio",
+            "PedidoResponse"
+          ],
+          "porque": "Al topic va un mensaje de integración versionado, no el evento de dominio tal cual."
+        }
+      },
+      "explicacion": "El adaptador recibe un evento de dominio y publica un mensaje de integración. El evento es interno y puede cambiar; el mensaje del topic es un contrato público y versionado con otros equipos."
+    },
+    {
+      "id": "d4-e40",
+      "tipo": "huecos",
+      "concepto": "d4-composition-root",
+      "dificultad": 2,
+      "enunciado": "Completa la composition root (cableado explícito con `@Bean`).",
+      "codigo": "package com.curso.pedidos.infrastructure.{{1}};\n\n@Configuration\npublic class BeanConfiguration {\n\n    // El controlador solo debe ver la interfaz del caso de uso, y este\n    // cableado debe valer igual con el adaptador JPA que con el de memoria.\n    @Bean\n    {{2}} confirmarPedido({{3}} pedidoRepository,\n                          NotificadorPedidos notificador,\n                          PublicadorDeEventos publicador) {\n        return new {{4}}(pedidoRepository, notificador, publicador);\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "config",
+          "distractores": [
+            "adapter.in.web",
+            "adapter.out.persistence"
+          ],
+          "porque": "El cableado vive en `infrastructure.config`, fuera de cualquier adaptador concreto."
+        },
+        "2": {
+          "correcta": "ConfirmarPedidoUseCase",
+          "distractores": [
+            "ConfirmarPedidoService",
+            "PedidoController",
+            "ConfirmarPedidoCommand"
+          ],
+          "porque": "El bean se expone por el puerto de entrada, no por la clase concreta: el controlador solo ve la interfaz."
+        },
+        "3": {
+          "correcta": "PedidoRepository",
+          "distractores": [
+            "PedidoPersistenceAdapter",
+            "PedidoJpaRepository",
+            "InMemoryPedidoRepository"
+          ],
+          "porque": "Se pide el puerto y Spring aporta el adaptador que esté activo: cambiar de adaptador no obliga a tocar este método."
+        },
+        "4": {
+          "correcta": "ConfirmarPedidoService",
+          "distractores": [
+            "ConfirmarPedidoUseCase",
+            "PedidoPersistenceAdapter",
+            "PedidoController"
+          ],
+          "porque": "Aquí, y solo aquí, se hace `new` del servicio de aplicación, que es un POJO sin anotaciones."
+        }
+      },
+      "explicacion": "La composition root crea los servicios de aplicación pasándoles puertos y los expone por su puerto de entrada. Todo el grafo de dependencias de la aplicación queda visible en un fichero."
+    },
+    {
+      "id": "d4-e41",
+      "tipo": "clasificar",
+      "concepto": "d4-composition-root",
+      "dificultad": 2,
+      "enunciado": "Hay tres formas de registrar un caso de uso como bean, las del ejemplo de la tarjeta. ¿De cuál es cada rasgo?",
+      "categorias": [
+        {
+          "id": "a",
+          "nombre": "A: `@Bean` en `BeanConfiguration`"
+        },
+        {
+          "id": "b",
+          "nombre": "B: `@Service` en la aplicación"
+        },
+        {
+          "id": "c",
+          "nombre": "C: `@UseCase` propia + scan"
+        }
+      ],
+      "items": [
+        {
+          "texto": "El servicio no lleva ninguna anotación: la configuración hace el `new`",
+          "categoria": "a",
+          "porque": "Con `@Service` lleva una anotación de Spring y con `@UseCase`, una nuestra. Solo con `@Bean` queda sin nada."
+        },
+        {
+          "texto": "Cada caso de uso nuevo es un método más en `BeanConfiguration`",
+          "categoria": "a"
+        },
+        {
+          "texto": "Todo el cableado se lee en un único fichero",
+          "categoria": "a"
+        },
+        {
+          "texto": "`application` importa Spring y ya no compila sin él",
+          "categoria": "b"
+        },
+        {
+          "texto": "Spring encuentra el servicio solo, sin configurar nada",
+          "categoria": "b",
+          "porque": "Con `@UseCase` también lo encuentra, pero antes hay que decirle con un `@ComponentScan` qué anotación buscar."
+        },
+        {
+          "texto": "La anotación es nuestra y no importa nada de Spring",
+          "categoria": "c"
+        },
+        {
+          "texto": "Un `@ComponentScan` en la configuración le dice a Spring qué buscar",
+          "categoria": "c"
+        }
+      ],
+      "explicacion": "A es la más limpia y la del curso; B, la más cómoda; C, el término medio. Las tres valen si se eligen con criterio. Lo que no vale es mezclarlas: la mitad de los servicios con `@Service` y la otra mitad con `@Bean`."
+    },
+    {
+      "id": "d4-e42",
+      "tipo": "dependencia",
+      "concepto": "d4-composition-root",
+      "dificultad": 2,
+      "origen": {
+        "zona": "config",
+        "nombre": "BeanConfiguration"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "servicio",
+        "nombre": "ConfirmarPedidoService"
+      },
+      "permitida": true,
+      "explicacion": "La composition root es el único sitio que conoce las implementaciones concretas: hace `new ConfirmarPedidoService(...)` y lo expone por su puerto de entrada. Conoce a todos y nadie la conoce a ella."
+    },
+    {
+      "id": "d4-e43",
+      "tipo": "test",
+      "concepto": "d4-composition-root",
+      "dificultad": 3,
+      "pregunta": "Un equipo anota sus casos de uso con `@Service` y `@Transactional` dentro de `application.service`. Según el material, ¿qué valoración es la correcta?",
+      "opciones": [
+        {
+          "texto": "Es una opción válida y pragmática; su coste es que `application` depende de Spring",
+          "correcta": true,
+          "porque": "Es cómoda y muy extendida, pensada para proyectos pragmáticos pequeños. Lo inaceptable es mezclar estilos sin criterio."
+        },
+        {
+          "texto": "Es un error de arquitectura: ya no se puede probar el servicio con un simple `new`",
+          "porque": "Las anotaciones no cambian el comportamiento en un test unitario: el `new` sigue funcionando."
+        },
+        {
+          "texto": "Es la recomendada para dominios críticos, porque hace visible todo el grafo de beans",
+          "porque": "Eso describe el cableado con `@Bean` en `BeanConfiguration`. Con `@Service` el grafo queda implícito y repartido."
+        },
+        {
+          "texto": "Equivale a usar `@UseCase` con `@ComponentScan`: ninguna de las dos mete Spring en `application`",
+          "porque": "`@UseCase` es una anotación propia sin imports de Spring; `@Service` sí importa `org.springframework`."
+        }
+      ],
+      "explicacion": "Las tres formas de cablear (`@Bean`, `@Service`, `@UseCase` + scan) son válidas si se eligen con criterio. `@Service` es la más cómoda y su precio es meter Spring en la aplicación; la del curso es `@Bean` en `BeanConfiguration`."
+    },
+    {
+      "id": "d4-e44",
+      "tipo": "ordenar",
+      "concepto": "d4-modulos-maven",
+      "dificultad": 1,
+      "enunciado": "Ordena los módulos Maven del proyecto de pedidos según sus dependencias.",
+      "ayuda": "En el 1 va el módulo que no depende de ningún otro; al final, el que depende de todos.",
+      "pasos": [
+        "`pedidos-domain`",
+        "`pedidos-application`",
+        "`pedidos-infrastructure`",
+        "`pedidos-bootstrap`"
+      ],
+      "explicacion": "El dominio no depende de nada; la aplicación, solo del dominio; la infraestructura, de la aplicación y de Spring, JPA y demás; y `bootstrap` depende de infraestructura para arrancar y empaquetar el jar. Las dependencias apuntan hacia dentro."
+    },
+    {
+      "id": "d4-e45",
+      "tipo": "emparejar",
+      "concepto": "d4-archunit",
+      "dificultad": 1,
+      "enunciado": "Une cada mecanismo con lo que garantiza.",
+      "pares": [
+        {
+          "izq": "Paquetes + package-private",
+          "der": "Solo la visibilidad de las clases; lo demás es convención"
+        },
+        {
+          "izq": "Módulos Maven",
+          "der": "Dependencias entre artefactos: el fallo salta al compilar"
+        },
+        {
+          "izq": "ArchUnit",
+          "der": "Cualquier regla expresable: el fallo salta en los tests"
+        },
+        {
+          "izq": "Revisión de código",
+          "der": "Lo que el revisor se acuerde de mirar"
+        }
+      ],
+      "explicacion": "Cada mecanismo cubre un hueco distinto. Los módulos impiden que `application` vea JPA, pero no que dos adaptadores de `infrastructure` se usen entre sí: eso solo lo vigila ArchUnit. Por eso el material los combina: paquetes + ArchUnit para empezar, y módulos + ArchUnit cuando el sistema crece."
+    },
+    {
+      "id": "d4-e46",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-modulos-maven",
+      "dificultad": 1,
+      "pregunta": "¿Qué garantiza un proyecto Maven multi-módulo (`domain`, `application`, `infrastructure`, `bootstrap`) que no garantizan los paquetes?",
+      "opciones": [
+        {
+          "texto": "Que un `import` de JPA o de Spring dentro de `application` deje de compilar",
+          "correcta": true,
+          "porque": "Si el módulo no declara la dependencia, el compilador la rechaza en el portátil, no en una revisión semanas después."
+        },
+        {
+          "texto": "Que los adaptadores de salida no puedan llamarse entre sí dentro de infraestructura",
+          "porque": "Todos viven en el mismo módulo `infrastructure`, así que los módulos Maven no lo impiden. Eso lo vigila ArchUnit."
+        },
+        {
+          "texto": "Que cada caso de uso tenga su propio puerto de entrada y su test unitario",
+          "porque": "Los módulos controlan dependencias entre artefactos, no cómo diseñas ni pruebas las clases de dentro."
+        },
+        {
+          "texto": "Que el dominio se despliegue como un servicio independiente del resto de la aplicación",
+          "porque": "Son módulos de compilación, no de despliegue: `bootstrap` los empaqueta todos en un único jar ejecutable."
+        }
+      ],
+      "explicacion": "Los paquetes son convención; los módulos, regla. Con módulos, la regla de dependencia entre capas la impone el compilador. Lo que ocurre dentro de un mismo módulo queda para ArchUnit."
+    },
+    {
+      "id": "d4-e47",
+      "tipo": "test",
+      "concepto": "d4-modulos-maven",
+      "dificultad": 3,
+      "pregunta": "Para simplificar, el equipo deja solo dos módulos: `pedidos-core` (domain + application) y `pedidos-app` (infrastructure + bootstrap). ¿Qué separación deja de imponer el compilador?",
+      "opciones": [
+        {
+          "texto": "Que el dominio no dependa de la capa de aplicación",
+          "correcta": true,
+          "porque": "Ahora comparten módulo, así que el compilador ya no los separa. La garantía clave (el núcleo no ve Spring) sí se mantiene."
+        },
+        {
+          "texto": "Que los casos de uso no puedan llevar `@Service` de Spring",
+          "porque": "`pedidos-core` sigue sin dependencias de Spring: ese import no compila."
+        },
+        {
+          "texto": "Que `application` no use `jakarta.persistence`",
+          "porque": "El módulo `core` no declara JPA, así que el compilador lo sigue rechazando."
+        },
+        {
+          "texto": "Que la infraestructura pueda ver los puertos del núcleo",
+          "porque": "Eso no es una restricción sino lo necesario: `pedidos-app` depende de `pedidos-core` para implementar sus puertos."
+        }
+      ],
+      "explicacion": "Menos módulos, menos garantías del compilador. Con `core` + `app` se conserva la principal (el núcleo no ve Spring ni JPA), pero dentro de `core` dominio y aplicación solo están separados por paquetes. Esa frontera habrá que vigilarla con un test, como verás en la tarjeta de ArchUnit."
+    },
+    {
+      "id": "d4-e48",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-archunit",
+      "dificultad": 2,
+      "pregunta": "El proyecto ya está partido en módulos Maven (`domain`, `application`, `infrastructure`). ¿Qué violación puede seguir colándose y solo la detectaría ArchUnit?",
+      "opciones": [
+        {
+          "texto": "`StripeLikePasarelaAdapter` usa una clase pública del adaptador de persistencia",
+          "correcta": true,
+          "porque": "Los dos viven en `infrastructure`: compila sin problema. La regla «los adaptadores de salida no dependen entre sí» lo caza en los tests."
+        },
+        {
+          "texto": "`ConfirmarPedidoService` importa `PedidoJpaEntity` para ahorrarse el mapeo",
+          "porque": "`application` no declara dependencia de `infrastructure`, así que esto ya no compila."
+        },
+        {
+          "texto": "`Pedido` se anota con `@Entity` y pasa a importar `jakarta.persistence`",
+          "porque": "`pedidos-domain` no tiene dependencias: el import falla al compilar, sin necesidad de ArchUnit."
+        },
+        {
+          "texto": "`Cantidad` valida su valor con `org.springframework.util.Assert`",
+          "porque": "El dominio no declara Spring como dependencia, así que el compilador ya lo rechaza."
+        }
+      ],
+      "explicacion": "Módulos Maven y ArchUnit se complementan. Los módulos vigilan en compilación las dependencias entre artefactos; ArchUnit vigila en los tests las reglas dentro de un mismo módulo: adaptadores independientes, Spring Data solo en persistencia, nombres…"
+    },
+    {
+      "id": "d4-e49",
+      "tipo": "dependencia",
+      "concepto": "d4-archunit",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "StripeLikePasarelaAdapter"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoJpaRepository"
+      },
+      "permitida": false,
+      "explicacion": "Los adaptadores de salida no dependen entre sí: cada uno habla solo con su puerto. Si pagos necesita un dato del pedido, se lo pasa el caso de uso. Los módulos Maven no lo impiden, porque ambos viven en infraestructura: lo vigila ArchUnit."
+    },
+    {
+      "id": "d4-e50",
+      "tipo": "cazar",
+      "concepto": "d4-archunit",
+      "dificultad": 2,
+      "enunciado": "Están activas dos reglas ArchUnit: «los controladores web no dependen de `application.service` ni de `application.port.out`» y «los adaptadores de entrada no usan adaptadores de salida». Marca las líneas que harían fallar el build (imports omitidos).",
+      "contexto": "infrastructure/adapter/in/web/PedidoController.java",
+      "codigo": "package com.curso.pedidos.infrastructure.adapter.in.web;\n\n@RestController\n@RequestMapping(\"/api/pedidos\")\npublic class PedidoController {\n\n    private final CrearPedidoUseCase crearPedido;\n    private final ConfirmarPedidoService confirmarPedido;\n    private final CancelarPedidoUseCase cancelarPedido;\n    private final PedidoRepository pedidoRepository;\n    private final StripeLikePasarelaAdapter pasarela;\n\n    @PostMapping(\"/{id}/cancelacion\")\n    public ResponseEntity<Void> cancelar(@PathVariable UUID id) {\n        cancelarPedido.ejecutar(new CancelarPedidoCommand(new PedidoId(id)));\n        return ResponseEntity.noContent().build();\n    }\n}",
+      "culpables": [
+        {
+          "linea": 8,
+          "porque": "`ConfirmarPedidoService` vive en `application.service`: el controlador debe conocer el puerto de entrada `ConfirmarPedidoUseCase`, no su implementación."
+        },
+        {
+          "linea": 10,
+          "porque": "`PedidoRepository` es un puerto, pero de salida (`application.port.out`): el controlador se estaría saltando el caso de uso."
+        },
+        {
+          "linea": 11,
+          "porque": "Un adaptador de entrada usando directamente un adaptador de salida: rompe la segunda regla."
+        }
+      ],
+      "explicacion": "Un controlador conoce el caso de uso por su interfaz, el puerto de entrada, y puede usar sus comandos y los tipos del dominio. Ni la clase del servicio, ni los puertos de salida, ni los adaptadores de salida: un controlador pasa siempre por un caso de uso."
+    },
+    {
+      "id": "d4-e51",
+      "tipo": "vf",
+      "concepto": "d4-archunit",
+      "dificultad": 3,
+      "afirmacion": "Si el equipo decide usar `@Service` en la capa de aplicación, lo recomendable es borrar la regla ArchUnit «la aplicación no depende de Spring».",
+      "respuesta": false,
+      "explicacion": "El material recomienda dejar la regla y escribir la excepción de forma explícita en ella. Así la decisión queda documentada en el código y cualquier otro uso de Spring en `application` sigue haciendo fallar el build."
+    },
+    {
+      "id": "d4-e52",
+      "tema": "probar-servicio-con-fakes",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d4-test-por-pieza",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "¿Qué necesitas para probar que `ConfirmarPedidoService` confirma el pedido y publica `PedidoConfirmado`?",
+      "opciones": [
+        {
+          "texto": "Hacer `new` del servicio con fakes en memoria de sus puertos; ni Spring ni base de datos",
+          "correcta": true,
+          "porque": "Como el servicio depende de abstracciones inyectadas por constructor, se prueba en milisegundos con dobles escritos a mano."
+        },
+        {
+          "texto": "Un `@SpringBootTest` con H2, para que Spring inyecte en el servicio los adaptadores reales",
+          "porque": "Eso prueba el cableado, no la lógica. Es lento y mezcla en un solo test el caso de uso, JPA y la mensajería."
+        },
+        {
+          "texto": "Un `@DataJpaTest`, porque el caso de uso termina guardando el pedido en el repositorio",
+          "porque": "`@DataJpaTest` es para el adaptador de persistencia. El caso de uso solo conoce el puerto `PedidoRepository`."
+        },
+        {
+          "texto": "WireMock y un Kafka embebido, ya que confirmar un pedido acaba publicando un evento",
+          "porque": "Kafka es un detalle de un adaptador concreto. Al caso de uso le basta un publicador en memoria que guarde lo publicado."
+        }
+      ],
+      "explicacion": "Gracias al DIP, el caso de uso se prueba sin Spring, sin BD y sin necesidad de Mockito: bastan un repositorio y un publicador en memoria. Los adaptadores reales tienen sus propios tests, cada uno contra su tecnología."
+    },
+    {
+      "id": "d4-e53",
+      "tipo": "clasificar",
+      "concepto": "d4-test-por-pieza",
+      "dificultad": 2,
+      "enunciado": "¿Con qué tipo de test se comprueba cada cosa?",
+      "categorias": [
+        {
+          "id": "unit",
+          "nombre": "Unitario sin Spring (dominio o caso de uso)"
+        },
+        {
+          "id": "adaptador",
+          "nombre": "Test del adaptador contra su tecnología"
+        },
+        {
+          "id": "arch",
+          "nombre": "ArchUnit"
+        }
+      ],
+      "items": [
+        {
+          "texto": "No se puede confirmar un pedido vacío",
+          "categoria": "unit",
+          "porque": "Es una regla del agregado: se prueba con Java puro."
+        },
+        {
+          "texto": "`ConfirmarPedidoService` guarda el pedido y publica `PedidoConfirmado`",
+          "categoria": "unit",
+          "porque": "Con fakes en memoria de los puertos de salida."
+        },
+        {
+          "texto": "Guardar un `Pedido` y releerlo de la base de datos no pierde líneas",
+          "categoria": "adaptador",
+          "porque": "`@DataJpaTest` importando el adaptador de persistencia."
+        },
+        {
+          "texto": "Un 402 de la pasarela se convierte en `ResultadoPago.Rechazado`",
+          "categoria": "adaptador",
+          "porque": "WireMock simula el API externo."
+        },
+        {
+          "texto": "Ningún caso de uso depende de clases de `infrastructure`",
+          "categoria": "arch"
+        },
+        {
+          "texto": "El adaptador de pagos no usa el repositorio JPA",
+          "categoria": "arch"
+        }
+      ],
+      "explicacion": "Cada pieza con su test: las reglas y la orquestación, con tests unitarios sin Spring; cada adaptador, aislado contra su tecnología; y las dependencias entre capas, con ArchUnit."
+    },
+    {
+      "id": "d4-e54",
+      "tipo": "test",
+      "concepto": "d4-test-por-pieza",
+      "dificultad": 3,
+      "enClase": true,
+      "pregunta": "Alguien añade `PedidoRepositorySoloLectura implements PedidoRepository`, cuyo `guardar` lanza `UnsupportedOperationException`, y lo cablea en un proceso de informes. ¿Qué problema de diseño hay?",
+      "opciones": [
+        {
+          "texto": "Rompe Liskov: no puede sustituir a cualquier otro `PedidoRepository`",
+          "correcta": true,
+          "porque": "El test de contrato del puerto (guardar y recuperar) fallaría con él: no es intercambiable. Para solo leer, lo propio es un puerto de consulta separado."
+        },
+        {
+          "texto": "Ninguno: implementa la interfaz, así que cumple el contrato del puerto",
+          "porque": "Cumplir la firma no es cumplir el contrato. Quien recibe un `PedidoRepository` espera poder guardar."
+        },
+        {
+          "texto": "Rompe la regla de dependencia: un adaptador no puede lanzar excepciones del JDK",
+          "porque": "Lanzar una excepción del JDK no viola ninguna dependencia. El problema es de sustitución, no de imports."
+        },
+        {
+          "texto": "Sobra la clase: bastaría con un `if (soloLectura)` dentro de `PedidoPersistenceAdapter`",
+          "porque": "Seguiría habiendo un `guardar` que no guarda, y además metería un flag de configuración dentro del adaptador."
+        }
+      ],
+      "explicacion": "Todas las implementaciones de un puerto deben ser intercambiables: ese es el sentido del test de contrato, que se ejecuta igual contra JPA, JDBC y el fake. Un repositorio que lanza en `guardar` rompe la sustitución de Liskov."
+    },
+    {
+      "id": "d4-e55",
+      "tipo": "vf",
+      "concepto": "d4-adaptador-salida",
+      "dificultad": 2,
+      "afirmacion": "Cada adaptador de salida implementa exactamente un puerto.",
+      "respuesta": false,
+      "explicacion": "Lo normal es uno a uno, pero no es una regla. Visto en clase: `PizzaRepositoryJpa` implementa `IAddPizza`, `IGetPizza`, `IUpdatePizza` e `IRemovePizza`, porque los puertos están segregados (ISP). Es un único bean, y Spring lo inyecta cuando un caso de uso pide cualquiera de los cuatro.",
+      "enClase": true
+    },
+    {
+      "id": "d4-e56",
+      "tipo": "test",
+      "concepto": "d4-acl",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "Pagos es otro microservicio de vuestra empresa y publica una librería con sus DTO (`CobroDto`, `RespuestaCobroDto`). ¿Qué hace vuestro adaptador de salida hacia pagos?",
+      "opciones": [
+        {
+          "texto": "Define sus propios records con el JSON que necesita y los traduce a tipos del dominio",
+          "correcta": true,
+          "porque": "Cada servicio es dueño de su contrato. El adaptador traduce, y el vocabulario de pagos no pasa de él."
+        },
+        {
+          "texto": "Usa la librería de DTO de pagos: es de la casa y ahorra duplicar clases",
+          "porque": "Ser de la casa no lo hace vuestro: cada versión nueva de la librería os obliga a cambiar, y los dos servicios dejan de evolucionar por separado."
+        },
+        {
+          "texto": "Usa los DTO de pagos también en la firma del puerto `PasarelaDePago`, para no mapear dos veces",
+          "porque": "El puerto dejaría de ser vuestro: su firma solo lleva tipos del dominio."
+        },
+        {
+          "texto": "Usa directamente las clases del dominio de pagos, como su `Cobro`",
+          "porque": "Es el acoplamiento más fuerte posible: el modelo interno de otro servicio pasa a ser parte del vuestro."
+        }
+      ],
+      "explicacion": "Visto en clase: compartir DTO con otro servicio es un error típico, aunque el servicio sea propio. El material lo dice del proveedor externo: `CobroRequest` y `CobroResponse` reflejan su JSON, no nuestro dominio, y viven solo en el adaptador. Duplicar unas pocas clases es el precio de que cada servicio cambie a su ritmo.",
+      "enClase": true
+    },
+    {
+      "id": "d4-e57",
+      "tipo": "test",
+      "concepto": "d4-puerto-limpio",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "En un arquetipo con WebFlux, el puerto de salida es `Mono<User> save(User user)`. `Mono` es un tipo de Reactor, la librería reactiva de WebFlux. ¿Qué problema tiene?",
+      "opciones": [
+        {
+          "texto": "El núcleo depende de Reactor: se rompe la regla de dependencia, y pasar a imperativo obliga a reescribir el dominio",
+          "correcta": true,
+          "porque": "La firma del puerto solo lleva tipos del dominio. `Mono` y `Flux` se quedan dentro del adaptador."
+        },
+        {
+          "texto": "Ninguno: `Mono` viene del JDK, igual que `Optional`",
+          "porque": "`Optional` es del JDK; `Mono` es de Reactor, una librería externa que se cuela en el contrato del núcleo."
+        },
+        {
+          "texto": "Solo es un problema de rendimiento: `Mono` bloquea el hilo mientras guarda",
+          "porque": "Al contrario, `Mono` no bloquea. El problema es de dependencias, no de rendimiento."
+        },
+        {
+          "texto": "Que debería devolver `Flux<User>`, porque guardar puede producir varios resultados",
+          "porque": "Cambiar `Mono` por `Flux` deja la misma dependencia de Reactor en el puerto."
+        }
+      ],
+      "explicacion": "Visto en clase con el análisis del arquetipo `ms-demo-sb4`. Para un CRUD, el material propone código imperativo con Java 21 e hilos virtuales, que da la misma escalabilidad sin `Mono` ni `flatMap`. WebFlux queda para casos que lo justifican, como streaming, SSE o WebSockets.",
+      "enClase": true
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "entradilla": "Cinco principios de diseño, una ficha por letra: qué dicen, cómo se rompen, cómo se arreglan en Pedidos y dónde reaparecen en el hexágono.",
+  "bisagra": "Sin SOLID no hay arquitectura. El hexágono es SOLID a escala de arquitectura, y la **D** es la bisagra: todo lo demás se apoya en ella.",
+  "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+  "principios": [
+    {
+      "id": "srp",
+      "letra": "S",
+      "siglas": "SRP",
+      "nombre": "Responsabilidad única",
+      "cita": "Un módulo debe ser responsable ante uno, y solo un, actor.",
+      "autor": "Robert C. Martin",
+      "resumen": "Una sola razón para cambiar.",
+      "sintoma": "Negocio, el DBA y marketing piden cambios sobre la **misma clase**: un `PedidoManager` con la regla, el SQL, el HTML del email y la llamada al SMTP.",
+      "arreglo": "Cada preocupación en su pieza: `Pedido.confirmar()` la regla, `PedidoRepository` la persistencia, `NotificadorPedidos` el aviso y `ConfirmarPedidoService` la orquestación.",
+      "hexagono": [
+        { "dia": 3, "texto": "Un adaptador, **un protocolo**: el controlador cambia por razones de HTTP, no de negocio." },
+        { "dia": 3, "texto": "El DTO y el dominio son dos modelos con dos razones para cambiar: el dominio es para pensar, el DTO para hablar." },
+        { "dia": 4, "texto": "`Pedido` cambia cuando cambia el negocio; `PedidoJpaEntity`, cuando cambia el esquema. SRP a nivel de capa." }
+      ],
+      "ejemplo": {
+        "titulo": "Una clase, cuatro razones para cambiar",
+        "codigo": "public class PedidoManager {\n\n    public void confirmar(UUID pedidoId) {\n        // 1. Regla de negocio\n        // 2. SQL a mano\n        // 3. Construir HTML del email\n        // 4. Llamar al SMTP\n    }\n}"
+      },
+      "conceptos": ["d1-acoplamiento-cohesion"]
+    },
+    {
+      "id": "ocp",
+      "letra": "O",
+      "siglas": "OCP",
+      "nombre": "Abierto/cerrado",
+      "cita": "Abierto a extensión, cerrado a modificación.",
+      "autor": "Bertrand Meyer (1988)",
+      "resumen": "Lo nuevo se añade, no se edita.",
+      "sintoma": "Un `switch` por tipo de envío que crece con cada modalidad: cada tipo nuevo obliga a tocar una clase que ya funcionaba.",
+      "arreglo": "Una interfaz `PoliticaDeEnvio` y una clase por política (`EnvioEstandar`, `EnvioGratisDesde`). Una política nueva es una clase nueva; nadie toca las existentes.",
+      "hexagono": [
+        { "dia": 1, "texto": "Un puerto nuevo, un adaptador nuevo, y el dominio sin tocar: así se sabe que el diseño aguanta." },
+        { "dia": 3, "texto": "Kafka, el scheduler y la CLI entran como adaptadores nuevos con **0** ficheros cambiados en `domain`: OCP a nivel de arquitectura." }
+      ],
+      "ejemplo": {
+        "titulo": "Una política nueva es una clase nueva",
+        "codigo": "public interface PoliticaDeEnvio {\n    Dinero gastosPara(Pedido pedido);\n}\n\npublic final class EnvioEstandar implements PoliticaDeEnvio {\n    @Override\n    public Dinero gastosPara(Pedido pedido) {\n        return Dinero.euros(\"4.95\");\n    }\n}"
+      },
+      "conceptos": ["d1-ocp-lsp-isp", "d3-muchas-puertas", "d1-evolucionar-puertos"]
+    },
+    {
+      "id": "lsp",
+      "letra": "L",
+      "siglas": "LSP",
+      "nombre": "Sustitución de Liskov",
+      "cita": "Los subtipos deben poder sustituir a sus tipos base sin alterar la corrección del programa.",
+      "autor": "Barbara Liskov (1987)",
+      "resumen": "Quien implementa, cumple el contrato entero.",
+      "sintoma": "Un repositorio «de solo lectura» que implementa `PedidoRepository` y lanza `UnsupportedOperationException` en `guardar`. O necesitar `instanceof` para apartar los subtipos que no sabes tratar.",
+      "arreglo": "Cumplir el contrato completo o separar contratos (eso enlaza con la **I**). Quien usa `PedidoRepository` espera poder guardar.",
+      "hexagono": [
+        { "dia": 4, "texto": "El adaptador en memoria de los tests y el JPA de producción deben comportarse igual ante el caso de uso." },
+        { "dia": 5, "texto": "Lo garantiza un test de contrato: la misma batería contra el fake y contra JPA. Si las dos pasan, son intercambiables de verdad." }
+      ],
+      "ejemplo": {
+        "titulo": "Implementa la interfaz, pero no la cumple",
+        "codigo": "public class PedidoRepositoryCache implements PedidoRepository {\n    @Override\n    public void guardar(Pedido pedido) {\n        throw new UnsupportedOperationException(\"solo lectura\");\n    }\n    // ...\n}"
+      },
+      "conceptos": ["d1-ocp-lsp-isp", "d5-contrato-puerto"]
+    },
+    {
+      "id": "isp",
+      "letra": "I",
+      "siglas": "ISP",
+      "nombre": "Segregación de interfaces",
+      "cita": "Los clientes no deben depender de métodos que no usan.",
+      "autor": "Robert C. Martin",
+      "resumen": "Interfaces pequeñas, pensadas desde quien las usa.",
+      "sintoma": "Un `PedidoDao` con `guardar`, `buscarPorCliente`, `borrar`, `exportarCsv()` y `reindexarBusqueda()`: quien solo quiere guardar depende de todo lo demás.",
+      "arreglo": "Puertos finos: `PedidoRepository` con `guardar` y `buscarPorId`, y una `ConsultaPedidosPorCliente` aparte para quien la necesite.",
+      "hexagono": [
+        { "dia": 2, "texto": "Entrada: **un puerto por caso de uso** (`ConfirmarPedidoUseCase`), no un `PedidoService` gordo donde todos ven todo." },
+        { "dia": 2, "texto": "Salida: un puerto por capacidad cohesiva, un repositorio por agregado raíz." }
+      ],
+      "ejemplo": {
+        "titulo": "Puertos pequeños, pensados desde quien los usa",
+        "codigo": "public interface PedidoRepository {\n    void guardar(Pedido pedido);\n    Optional<Pedido> buscarPorId(PedidoId id);\n}\n\npublic interface ConsultaPedidosPorCliente {\n    List<Pedido> deCliente(ClienteId clienteId);\n}"
+      },
+      "conceptos": ["d1-ocp-lsp-isp", "d2-comandos-granularidad"]
+    },
+    {
+      "id": "dip",
+      "letra": "D",
+      "siglas": "DIP",
+      "nombre": "Inversión de dependencias",
+      "clave": true,
+      "cita": "Los módulos de alto nivel no deben depender de módulos de bajo nivel. Ambos deben depender de abstracciones. Las abstracciones no deben depender de los detalles.",
+      "autor": "Robert C. Martin",
+      "resumen": "La interfaz es de quien la necesita.",
+      "sintoma": "`new StripeClient(apiKey)` o un `PedidoJpaRepository` dentro del servicio de negocio: la flecha va del negocio a la tecnología.",
+      "arreglo": "Dos mitades: depender de una interfaz **y** que esa interfaz la defina y la posea el negocio, en su lenguaje: `PedidoRepository` en `application.port.out`.",
+      "trampa": "Creer que inyectar una interfaz ya es DIP. Si vive en el paquete de persistencia y extiende `JpaRepository`, la flecha sigue apuntando a JPA. Inyección de dependencias es la técnica; DIP, el principio.",
+      "hexagono": [
+        { "dia": 2, "texto": "Los puertos son DIP en estado puro: el núcleo define la abstracción y el adaptador la implementa." },
+        { "dia": 4, "texto": "El control va del servicio a la base de datos, pero la dependencia de código va del adaptador al puerto." },
+        { "dia": 7, "texto": "Hexagonal, Onion y Clean comparten esta base: DIP es lo común de las tres cebollas." }
+      ],
+      "ejemplo": {
+        "titulo": "La abstracción la define y la posee el negocio",
+        "codigo": "package com.curso.pedidos.application.port.out;\n\npublic interface PedidoRepository {      // lenguaje de negocio\n    void guardar(Pedido pedido);\n    Optional<Pedido> buscarPorId(PedidoId id);\n}\n\n// infrastructure.adapter.out.persistence\npublic class PedidoPersistenceAdapter\n        implements PedidoRepository { }   // el detalle depende"
+      },
+      "conceptos": ["d1-dip", "d2-inyectar-abstraccion", "d4-flecha-hacia-dentro"]
+    }
+  ]
+}
