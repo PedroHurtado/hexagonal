@@ -1,0 +1,1931 @@
+{
+  "dia": 1,
+  "titulo": "Fundamentos",
+  "subtitulo": "De los patrones y SOLID al primer caso de uso hexagonal: aprende a decidir hacia dónde apuntan las dependencias y qué va en cada sitio.",
+  "mantra": "La lógica de negocio no depende de nada. Todo lo demás depende de ella.",
+  "conceptos": [
+    {
+      "id": "d1-dolores-capas",
+      "titulo": "El problema de las capas",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "En las capas clásicas (Controller → Service → Repository) el negocio depende de la capa de datos. Las dependencias apuntan a la tecnología: lo que más cambia y menos nos importa.",
+      "detalle": [
+        "El `PedidoService` de capas importa JPA, Jackson, `RestTemplate` y Kafka. Cambiar de pasarela de pago o de Kafka a RabbitMQ obliga a tocar el servicio «de negocio».",
+        "La entidad JPA hace a la vez de **tabla, DTO y evento**. Renombrar una columna rompe a los consumidores de la API y del topic de Kafka.",
+        "La llamada HTTP a la pasarela va **dentro** de `@Transactional`. Si el cobro va bien pero `save` falla, el rollback no deshace el cobro: queda un pedido cobrado que no consta como pagado."
+      ],
+      "trampa": "Creer que basta con disciplina: interfaces a todo o DTOs en el controller. El servicio sigue importando JPA y llamando a la pasarela: la dependencia apunta al mismo sitio.",
+      "mantra": "Si para probar un `if` de negocio necesitas Docker, tu negocio vive en el sitio equivocado.",
+      "fuente": "docs/day-01/03-el-problema-de-la-arquitectura-en-capas.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-dip",
+      "titulo": "DIP: la interfaz es de quien la necesita",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Inversión de dependencias (DIP): el negocio no depende de la tecnología; los dos dependen de una abstracción que define y posee el negocio. El hexágono es DIP aplicado a toda la arquitectura.",
+      "detalle": [
+        "La interfaz **pertenece a quien la necesita**. `PedidoRepository` vive junto al negocio, en `application`, y habla de `Pedido` y `PedidoId`, no de entidades JPA.",
+        "Se inyecta la abstracción (la interfaz, no la clase concreta) por constructor. El servicio nunca hace un `new` de infraestructura.",
+        "La interfaz va **donde hay un borde**: algo externo o que puede variar, como la pasarela de pago. No es una interfaz por clase: `Dinero` o un mapper no la necesitan."
+      ],
+      "ejemplo": {
+        "titulo": "printDate: lo que no se inyecta no se puede probar",
+        "codigo": "// Bad: acoplada a la consola y a la fecha actual\nfunction printDate() {\n  console.log(new Date());\n}\n\n// Good: recibe sus dependencias. El test pasa una fecha fija\n// y un writer falso que guarda lo que se escribe\nfunction printDate(date, writer) {\n  writer.log(date);\n}"
+      },
+      "trampa": "Creer que inyectar una interfaz ya es DIP. Si esa interfaz vive con la persistencia y extiende `JpaRepository`, el servicio sigue dependiendo de JPA: no se ha invertido nada.",
+      "mantra": "Inyectar dependencias es técnica; invertirlas es diseño. La interfaz es de quien la necesita, no de quien la implementa.",
+      "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-puertos-adaptadores",
+      "titulo": "Ports & Adapters: dentro, fuera y la regla",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Hexagonal, o Ports & Adapters: el negocio va dentro y la tecnología fuera, unidos por puertos y adaptadores. Las dependencias de código fuente solo apuntan hacia dentro.",
+      "detalle": [
+        "**Puerto**: interfaz que define una conversación con el exterior en lenguaje de negocio. `PasarelaDePago`, no `StripeClient`; `cobrar`, no `postCharge`.",
+        "**Adaptador**: traductor entre una tecnología y un puerto, como `PedidoController` (HTTP) o `PedidoPersistenceAdapter` (JPA). No contiene negocio, solo mapeo.",
+        "**Regla de dependencia**: `infrastructure` (adaptadores) importa `application` (puertos y casos de uso) y esta importa `domain` (reglas), nunca al revés. Ni `domain` ni `application` importan Spring ni JPA."
+      ],
+      "trampa": "«Hexágono por carpetas»: crear `port/in`, `port/out` y `adapter` y que `domain` importe `jakarta.persistence`. La estructura de paquetes no es la arquitectura; la dirección de los `import` sí.",
+      "mantra": "La aplicación no sabe quién la llama ni a quién llama: solo conoce sus puertos.",
+      "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-driving-driven",
+      "titulo": "Driving y driven: los dos lados del hexágono",
+      "esencial": true,
+      "zona": "fuera",
+      "idea": "A la izquierda (driving) el actor externo llama a la aplicación; a la derecha (driven) la aplicación llama al sistema externo. En los dos lados la dependencia va del adaptador al puerto.",
+      "detalle": [
+        "**Driving (entrada)**: la aplicación define e implementa el puerto. El caso de uso `CrearPedidoService` implementa `CrearPedidoUseCase` y el adaptador `PedidoController` lo **usa**.",
+        "**Driven (salida)**: la aplicación define el puerto y el adaptador lo **implementa**. `PedidoPersistenceAdapter` implementa `PedidoRepository` y el caso de uso lo llama.",
+        "Un puerto admite varios adaptadores sin que el caso de uso se entere: REST, Kafka o un test en la entrada; JPA o un doble en memoria en la salida. Así se prueba sin Spring ni BD."
+      ],
+      "ejemplo": {
+        "titulo": "Las flechas de CrearPedido",
+        "codigo": "PedidoController ──usa──► «CrearPedidoUseCase»\n                                   ▲ implementa\n                          CrearPedidoService ──usa──► «PedidoRepository»\n                                                            ▲ implementa\n                                         InMemoryPedidoRepositoryAdapter"
+      },
+      "trampa": "Llamar puerto a `PedidoJpaRepository` «porque es una interfaz». Es de Spring Data: un detalle interno del adaptador de persistencia. El puerto es `PedidoRepository`.",
+      "mantra": "Driving: me llaman y el adaptador usa el puerto. Driven: llamo y el adaptador implementa el puerto.",
+      "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-dominio-rico",
+      "titulo": "Dominio rico; el caso de uso solo orquesta",
+      "esencial": true,
+      "zona": "dominio",
+      "idea": "Las reglas de negocio viven dentro de las entidades del dominio, como `Pedido`, en Java puro. El caso de uso no decide nada de negocio: busca, llama al dominio y guarda.",
+      "detalle": [
+        "Las reglas son métodos de `Pedido`: `confirmar()` comprueba que es un borrador y que tiene líneas, y solo entonces cambia el estado. No existe `setEstado()`.",
+        "El caso de uso **orquesta**: `ConfirmarPedidoService` busca el pedido, llama a `pedido.confirmar()` y lo guarda. Si hay que cobrar, llama al puerto `PasarelaDePago`. Decide el orden, no las reglas.",
+        "**Modelo anémico**: objetos con nombre de negocio que solo tienen getters y setters, con toda la lógica en los servicios. Es el antipatrón que el dominio rico corrige."
+      ],
+      "ejemplo": {
+        "titulo": "Tres pasos: buscar, pedírselo al dominio, guardar",
+        "codigo": "public void ejecutar(PedidoId id) {\n    Pedido pedido = pedidos.buscarPorId(id)\n            .orElseThrow(() -> new PedidoNoEncontradoException(id));\n    pedido.confirmar();          // la regla vive en el dominio\n    pedidos.guardar(pedido);\n}"
+      },
+      "trampa": "Dejar en el servicio un `if (pedido.lineas().isEmpty())` y un `pedido.setEstado(CONFIRMADO)`. Es el servicio de capas con otro nombre.",
+      "mantra": "Lo difícil de hexagonal no son los puertos y adaptadores. Es DDD (Domain-Driven Design): la lógica dentro de las entidades.",
+      "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-cuando-compensa",
+      "titulo": "Cuándo compensa el hexágono",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Hexagonal no siempre es la respuesta. Cuantas más reglas de negocio y más sistemas externos, más compensa; en un CRUD es sobreingeniería.",
+      "detalle": [
+        "**Hexágono a medias**: `@Entity` en el dominio y la lógica en los servicios. Pagas las clases extra (puertos, adaptadores, mappers) sin recibir el beneficio.",
+        "Anotar el dominio con JPA o validación lo «infecta»: pasa a depender del framework. Solo vale como decisión consciente del equipo, y aun así las reglas siguen dentro de esa entidad.",
+        "No es la única opción: el formador elegiría casi siempre **Vertical Slice**, que agrupa el código por funcionalidad (día 7). Cada microservicio puede tener la arquitectura que le convenga."
+      ],
+      "trampa": "Meter hexagonal en todo, también en el back-office que solo lee y escribe tablas. Ahí un controller con su repositorio es más honesto.",
+      "mantra": "Lo importante son los conceptos, no el cómo. Las clases extra las escribe bien una IA; el valor está en saber qué pedir.",
+      "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-testing-dobles",
+      "titulo": "Tests sin Spring: dobles escritos a mano",
+      "zona": "aplicacion",
+      "idea": "Gracias a DIP, el dominio se prueba con JUnit puro y los casos de uso con dobles en memoria. Sin Mockito, sin Spring y sin BD, en milisegundos.",
+      "detalle": [
+        "El doble implementa el puerto igual que el adaptador real. El test hace `new ConfirmarPedidoService(repoEnMemoria, pasarelaFalsa)`, sin contexto de Spring ni contenedores.",
+        "Un mock verifica que se llamó a `guardar`. El adaptador en memoria verifica que el pedido está guardado y es correcto: pruebas comportamiento, no interacciones.",
+        "La pirámide que queda: muchos tests de dominio, casos de uso con dobles, `@WebMvcTest` para el controlador (con el caso de uso simulado) y pocos `@SpringBootTest` de arranque. El día 5 lo formaliza."
+      ],
+      "ejemplo": {
+        "titulo": "Un doble a mano es un adaptador más",
+        "codigo": "static class PasarelaFalsa implements PasarelaDePago {\n    ResultadoPago respuesta = new Aprobado(\"REF-1\");\n    int cobros = 0;\n\n    @Override\n    public ResultadoPago cobrar(PedidoId id, Dinero importe, String token) {\n        cobros++;\n        return respuesta;\n    }\n}"
+      },
+      "trampa": "Si un test necesita 40 líneas de `when(...).thenReturn(...)`, el test no es el problema: el diseño lo es.",
+      "fuente": "docs/day-01/05-primer-ejemplo-completo.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-entidad-vo-agregado",
+      "titulo": "Entidad, value object y agregado",
+      "zona": "dominio",
+      "idea": "La entidad se identifica por su id y el value object por su valor. El agregado controla sus colecciones para que nadie rompa sus invariantes.",
+      "detalle": [
+        "**Entidad**: igualdad por id. Solo expone getters y cambia con métodos de negocio: `confirmar()`, no `setEstado()`.",
+        "**Value object**: inmutable e igual a otro si coinciden todos sus atributos. En Java es un `record`, como `Dinero` o los ids tipados `PedidoId` y `ClienteId`.",
+        "**Agregado**: la raíz es la única puerta a sus colecciones. `Pedido` cambia sus líneas con `anadirLinea(...)` y `lineas()` devuelve una copia."
+      ],
+      "ejemplo": {
+        "titulo": "El agregado Pizza del ejercicio de clase",
+        "codigo": "public class Pizza {\n    private final PizzaId id;            // record PizzaId(UUID valor)\n    private final Set<Ingredient> ingredients = new HashSet<>();\n\n    public void addIngredient(Ingredient i) { ingredients.add(i); }\n    public BigDecimal getPrice() {       // calculado, sin setter\n        return costeDeIngredientes().multiply(MARGEN);\n    }\n    public Set<Ingredient> getIngredients() {\n        return Set.copyOf(ingredients);  // nadie toca el Set real\n    }\n}"
+      },
+      "trampa": "Lombok `@Data` en el dominio: genera setters que rompen invariantes y un `equals` sobre campos mutables.",
+      "fuente": "docs/day-01/05-primer-ejemplo-completo.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-factoria-guard",
+      "titulo": "Factoría create, rehidratación y Guard",
+      "zona": "dominio",
+      "idea": "Crear un objeto de negocio y reconstruirlo desde la BD son cosas distintas, cada una con su puerta. En un método de negocio, primero se valida y después se cambia el estado.",
+      "detalle": [
+        "**Factoría estática** como `Pedido.crear(clienteId)`: es el alta real. Garantiza un estado inicial válido: un pedido siempre nace en `BORRADOR`.",
+        "**Constructor protegido**: sirve para rehidratar lo que ya existía en la BD, sin validar transiciones ni generar eventos.",
+        "**Guard**: el método lanza una excepción de dominio **antes** de tocar el estado. **Result** es la alternativa: devuelve un objeto de éxito o fallo que el llamante inspecciona."
+      ],
+      "ejemplo": {
+        "titulo": "Guard: validar, y solo entonces cambiar",
+        "codigo": "public void confirmar() {\n    if (estado != EstadoPedido.BORRADOR) {\n        throw new TransicionDeEstadoInvalidaException(\n                id, estado, EstadoPedido.CONFIRMADO);\n    }\n    if (lineas.isEmpty()) {\n        throw new TransicionDeEstadoInvalidaException(\n                id, estado, \"no se puede confirmar un pedido vacío\");\n    }\n    estado = EstadoPedido.CONFIRMADO;   // solo si todo es válido\n}"
+      },
+      "trampa": "Usar la factoría de alta para leer de la BD: cada lectura generaría un id nuevo, el estado inicial y, otra vez, el evento de alta.",
+      "fuente": "docs/day-01/05-primer-ejemplo-completo.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-crear-pedido",
+      "titulo": "CrearPedido de punta a punta",
+      "zona": "todo",
+      "idea": "Un `POST /api/pedidos` recorre DTO → comando → puerto de entrada → caso de uso → dominio → puerto de salida → adaptador. Cada traducción ocurre en su borde.",
+      "detalle": [
+        "`PedidoController` traduce: convierte el `CrearPedidoRequest` en un `CrearPedidoCommand`, llama a `CrearPedidoUseCase` y responde `201`. No decide nada de negocio.",
+        "`CrearPedidoService` crea con `Pedido.crear(...)`, añade las líneas y llama a `PedidoRepository.guardar`. Sus `import` son solo de `application`, `domain` y el JDK.",
+        "`BeanConfiguration`, en `infrastructure.config`, es el único sitio que conoce a todos: crea el adaptador y se lo pasa al servicio."
+      ],
+      "trampa": "Devolver `Pedido` desde el controller: acoplas el JSON público al dominio. Tampoco debe el caso de uso recibir el `CrearPedidoRequest`.",
+      "mantra": "Si puedes cambiar el adaptador sin tocar el caso de uso, has construido un hexágono. Si no, has construido carpetas.",
+      "fuente": "docs/day-01/05-primer-ejemplo-completo.md"
+    },
+    {
+      "id": "d1-evolucionar-puertos",
+      "titulo": "Crecer: un puerto nuevo y el dominio sin tocar",
+      "zona": "aplicacion",
+      "idea": "Una necesidad nueva hacia fuera se resuelve con un puerto de salida nuevo, un adaptador nuevo y un cambio solo en el caso de uso que lo necesita.",
+      "detalle": [
+        "Precios desde el catálogo: nace el puerto `CatalogoProductos` con su adaptador y cambia `CrearPedidoService`. `Pedido` no cambia: OCP a escala de arquitectura.",
+        "El puerto se nombra desde el negocio: `CatalogoProductos`, no `ProductoRestClient`; `NotificadorPedidos`, no `EmailSender`.",
+        "El orden importa: se notifica **después** de guardar. Notificar antes es avisar de un pedido que quizá no llegue a guardarse."
+      ],
+      "mantra": "Un puerto nuevo, un adaptador nuevo, y el dominio sin tocar: así se sabe que el diseño aguanta.",
+      "fuente": "docs/day-01/06-ejercicios-dia-01.md"
+    },
+    {
+      "id": "d1-acoplamiento-cohesion",
+      "titulo": "Acoplamiento, cohesión y sus aliados",
+      "zona": "todo",
+      "idea": "Queremos acoplamiento bajo: saber lo mínimo del otro. Y cohesión alta: lo que cambia junto vive junto.",
+      "detalle": [
+        "**SRP**: un módulo responde ante un solo actor. `Pedido.confirmar()` lleva la regla, `PedidoRepository` la persistencia y `ConfirmarPedidoService` la orquestación.",
+        "**Ley de Demeter**: no navegues la estructura interna de otro objeto. Di `pedido.total()` y deja que calcule quien tiene los datos.",
+        "**Composición sobre herencia**: la herencia es el acoplamiento más fuerte que existe. Un cliente VIP no es un `PedidoVip extends Pedido`: es otra `PoliticaDeDescuento` inyectada."
+      ],
+      "ejemplo": {
+        "titulo": "Demeter: pregunta menos, pide más",
+        "codigo": "// Bad: choque de trenes, conoces toda la estructura interna\nBigDecimal importe =\n        pedido.getLineas().get(0).getPrecioUnitario().getImporte();\n\n// Good: que lo calcule quien tiene los datos\nDinero total = pedido.total();"
+      },
+      "trampa": "Los `Stream` encadenados y los fluent builders no violan Demeter: no navegan la estructura interna de tu dominio.",
+      "fuente": "docs/day-01/02-principios-de-diseno-clave.md"
+    },
+    {
+      "id": "d1-ocp-lsp-isp",
+      "titulo": "OCP, Liskov e ISP en Pedidos",
+      "zona": "todo",
+      "idea": "Extender sin modificar (OCP), sustitutos que cumplen el contrato (LSP) e interfaces pequeñas (ISP). Los tres acaban siendo propiedades de los puertos y adaptadores.",
+      "detalle": [
+        "**OCP**: con una interfaz `PoliticaDeEnvio`, una política nueva es una clase nueva y nadie toca las existentes. En el hexágono: un adaptador nuevo sin tocar el núcleo.",
+        "**LSP**: un subtipo debe poder sustituir a su tipo base sin romper a quien lo usa. El adaptador en memoria y el de JPA deben comportarse igual ante el caso de uso.",
+        "**ISP**: nadie debe depender de métodos que no usa. Mejor puertos finos como `PedidoRepository` que un `PedidoDao` con `exportarCsv()` y `reindexarBusqueda()`."
+      ],
+      "ejemplo": {
+        "titulo": "Liskov: el tipo del parámetro hace de filtro",
+        "codigo": "abstract class Ave { }\nabstract class AveVoladora extends Ave { }\nabstract class AveNoVoladora extends Ave { }\n\nclass Aguila extends AveVoladora { }\nclass Pinguino extends AveNoVoladora { }\n\n// Bad: recibe todas las aves y filtra con instanceof\nvoid imprimir(List<Ave> aves) { ... }\n\n// Good: el compilador no deja pasar un águila\nvoid imprimirNoVoladoras(List<AveNoVoladora> aves) { ... }"
+      },
+      "trampa": "Necesitar `instanceof` para apartar los subtipos que el método no sabe tratar. Es el síntoma de que alguno no es un sustituto de verdad.",
+      "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+      "enClase": true
+    },
+    {
+      "id": "d1-patrones-historia",
+      "titulo": "De los patrones al hexágono",
+      "zona": "todo",
+      "idea": "Un patrón es una solución con nombre a un problema recurrente. La hexagonal es la destilación de treinta años de patrones, capas y errores.",
+      "detalle": [
+        "DDD y hexagonal no son lo mismo: DDD dice **qué** va en el centro y hexagonal dice **cómo protegerlo**.",
+        "Hexagonal, Onion y Clean dibujan lo mismo con metáforas distintas: las dependencias apuntan hacia dentro.",
+        "Los microservicios son una decisión de despliegue y de organización. El hexágono es cómo se diseña cada servicio por dentro."
+      ],
+      "trampa": "Aplicar el hexágono como una receta de carpetas sin saber qué problema resuelve: acabas con el acoplamiento de siempre repartido en más ficheros.",
+      "mantra": "Las arquitecturas cambian de nombre; la pregunta es siempre la misma: ¿hacia dónde apuntan las dependencias?",
+      "fuente": "docs/day-01/01-contexto-historico-patrones.md"
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d1-e01",
+      "tipo": "emparejar",
+      "concepto": "d1-patrones-historia",
+      "dificultad": 1,
+      "enunciado": "Une cada estilo de la línea temporal con lo que organiza de verdad.",
+      "pares": [
+        {
+          "izq": "Big Ball of Mud (Foote y Yoder)",
+          "der": "Sin estructura reconocible: todo llama a todo y cada cambio es una ruleta"
+        },
+        {
+          "izq": "Capas / n-tier",
+          "der": "Separa por responsabilidad técnica, pero el negocio depende de la capa de datos"
+        },
+        {
+          "izq": "MVC (Reenskaug)",
+          "der": "Patrón de presentación: ordena el borde de la aplicación, no su centro"
+        },
+        {
+          "izq": "Ports & Adapters (Cockburn)",
+          "der": "Un dentro y un fuera unidos por puertos y adaptadores; no prescribe capas internas"
+        },
+        {
+          "izq": "Onion y Clean (Palermo, Uncle Bob)",
+          "der": "Círculos concéntricos con capas internas prescritas y dependencias hacia el centro"
+        },
+        {
+          "izq": "Microservicios (Lewis y Fowler)",
+          "der": "Decisión de despliegue y organización: no dice cómo diseñar cada servicio por dentro"
+        }
+      ],
+      "explicacion": "La historia converge en una idea: separar lo que cambia por negocio de lo que cambia por tecnología, y que lo tecnológico dependa del negocio. Las capas ordenan, pero sus flechas apuntan a la BD; MVC solo ordena la presentación; hexagonal, Onion y Clean invierten la flecha con metáforas distintas; y los microservicios no deciden nada del diseño interno de cada servicio.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e02",
+      "tipo": "test",
+      "concepto": "d1-patrones-historia",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Qué relación hay entre DDD y la arquitectura hexagonal?",
+      "opciones": [
+        {
+          "texto": "DDD dice qué va en el centro (el modelo de negocio); hexagonal dice cómo protegerlo",
+          "correcta": true,
+          "porque": "Son complementarias: Evans ya pedía un dominio aislado y el hexágono le da forma física con puertos y adaptadores."
+        },
+        {
+          "texto": "Son dos nombres del mismo patrón: quien aplica una está aplicando automáticamente la otra",
+          "porque": "No son lo mismo: puedes tener puertos y adaptadores alrededor de un modelo anémico, o un dominio rico sin hexágono."
+        },
+        {
+          "texto": "Hexagonal sustituye a DDD: con puertos y adaptadores ya no hacen falta entidades ni agregados",
+          "porque": "Los puertos protegen el centro, pero no lo rellenan: sin dominio rico, la lógica acaba otra vez en los servicios."
+        },
+        {
+          "texto": "DDD organiza los paquetes y los adaptadores; hexagonal define las reglas y el lenguaje del negocio",
+          "porque": "Está al revés: el lenguaje ubicuo y el modelo son de DDD; la estructura dentro/fuera es de hexagonal."
+        }
+      ],
+      "explicacion": "DDD (Evans, 2003) pone el modelo de negocio en el centro; Ports & Adapters (Cockburn, 2005) le da forma física y lo aísla. Se llevan de maravilla, pero no son lo mismo. Por eso la dificultad real de hexagonal no son los puertos, sino modelar bien el dominio.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e03",
+      "tipo": "vf",
+      "concepto": "d1-patrones-historia",
+      "dificultad": 1,
+      "afirmacion": "Dividir un sistema en microservicios garantiza que cada servicio tenga, por dentro, la lógica de negocio desacoplada de la tecnología.",
+      "respuesta": false,
+      "explicacion": "Los microservicios son una decisión de despliegue y de organización, no de diseño interno: un microservicio puede ser un gran barro en miniatura. El hexágono es precisamente cómo se diseña cada servicio por dentro para que su lógica sobreviva a los cambios de protocolo y de almacenamiento."
+    },
+    {
+      "id": "d1-e04",
+      "tipo": "clasificar",
+      "concepto": "d1-acoplamiento-cohesion",
+      "dificultad": 2,
+      "enunciado": "En una revisión de código aparecen estos fragmentos. ¿Qué principio delata cada uno?",
+      "categorias": [
+        {
+          "id": "srp",
+          "nombre": "Responsabilidad única (SRP)"
+        },
+        {
+          "id": "dem",
+          "nombre": "Ley de Demeter"
+        },
+        {
+          "id": "comp",
+          "nombre": "Composición sobre herencia"
+        },
+        {
+          "id": "ctrl",
+          "nombre": "Acoplamiento de control"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`class PedidoHelper extends RestTemplate`, para reutilizar `postForObject`",
+          "categoria": "comp",
+          "porque": "Un helper de pedidos no «es un» cliente HTTP: debería recibirlo como colaborador."
+        },
+        {
+          "texto": "`e.getCliente().getDireccion().getPais().getCodigo()`",
+          "categoria": "dem",
+          "porque": "Choque de trenes: el llamante conoce toda la estructura interna."
+        },
+        {
+          "texto": "`calcularTotal(pedido, boolean aplicarIva, boolean esVip)`",
+          "categoria": "ctrl",
+          "porque": "Los flags obligan a quien llama a saber cómo funciona el método por dentro."
+        },
+        {
+          "texto": "`PedidoManager.confirmar()` valida la regla, lanza SQL a mano, monta el HTML del email y llama al SMTP",
+          "categoria": "srp",
+          "porque": "Negocio, el DBA y marketing piden cambios sobre la misma clase."
+        },
+        {
+          "texto": "`class PedidoVip extends Pedido`",
+          "categoria": "comp",
+          "porque": "¿Y si el cliente deja de ser VIP? Mejor otra `PoliticaDeDescuento` inyectada."
+        },
+        {
+          "texto": "`pedido.getLineas().get(0).getPrecioUnitario().getImporte()`",
+          "categoria": "dem",
+          "porque": "Si `LineaPedido` cambia, se rompe código que no debería saber que existe."
+        },
+        {
+          "texto": "`procesar(UUID id, boolean urgente)`",
+          "categoria": "ctrl",
+          "porque": "Un booleano que decide el comportamiento: mejor un tipo de negocio como `ModalidadEnvio`."
+        }
+      ],
+      "explicacion": "Cada síntoma tiene su principio: heredar para reutilizar código es el acoplamiento más fuerte que existe (composición sobre herencia); encadenar getters es hablar con extraños (Demeter); un flag que cambia el comportamiento es acoplamiento de control; y una clase a la que piden cambios actores distintos viola SRP.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e05",
+      "tipo": "test",
+      "concepto": "d1-acoplamiento-cohesion",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "Un caso de uso necesita el importe total de un pedido. ¿Qué opción respeta la ley de Demeter?",
+      "opciones": [
+        {
+          "texto": "Llamar a `pedido.total()` y que el pedido haga el cálculo",
+          "correcta": true,
+          "porque": "El pedido tiene los datos, así que él calcula: se le pide el resultado en vez de preguntarle por sus tripas."
+        },
+        {
+          "texto": "Recorrer `pedido.getLineas()` en el servicio y sumar `getPrecioUnitario().getImporte()`",
+          "porque": "El servicio conoce las líneas y sus precios y hace un cálculo que es del pedido: se romperá si `LineaPedido` cambia."
+        },
+        {
+          "texto": "Usar `pedido.getLineas().get(0).getPrecioUnitario().getImporte()`",
+          "porque": "Choque de trenes: el llamante navega toda la estructura interna del agregado."
+        },
+        {
+          "texto": "Pasar `pedido.getLineas()` a una clase `TotalUtils` que haga la suma",
+          "porque": "Saca la lógica del objeto que tiene los datos: mañana el total se calculará distinto en otro sitio."
+        }
+      ],
+      "explicacion": "Demeter («no hables con extraños») empuja la lógica hacia el objeto que tiene los datos. Si el llamante encadena getters, conoce la estructura interna del agregado y cualquier cambio en `LineaPedido` lo rompe. `pedido.total()` es, además, la base de un dominio rico.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e06",
+      "tipo": "vf",
+      "concepto": "d1-acoplamiento-cohesion",
+      "dificultad": 2,
+      "afirmacion": "Para dar un descuento a los clientes VIP, lo más flexible es crear `PedidoVip extends Pedido` y sobrescribir en la subclase el cálculo del precio.",
+      "respuesta": false,
+      "explicacion": "La herencia es el acoplamiento más fuerte que existe y no se puede cambiar en tiempo de ejecución: ¿qué pasa si el cliente deja de ser VIP? Con composición, la `CalculadoraDePrecios` recibe una `PoliticaDeDescuento` por constructor y un cliente VIP es, simplemente, otra política inyectada.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e07",
+      "tema": "repositorio-de-solo-lectura",
+      "tipo": "test",
+      "concepto": "d1-ocp-lsp-isp",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "`PedidoRepositoryCache` implementa `PedidoRepository`, pero como es «de solo lectura» su método `guardar` lanza `UnsupportedOperationException`. ¿Qué principio rompe?",
+      "opciones": [
+        {
+          "texto": "Liskov: no puede sustituir a `PedidoRepository` sin romper a quien lo usa",
+          "correcta": true,
+          "porque": "Quien recibe un `PedidoRepository` espera poder guardar; un sustituto que no cumple el contrato no es un subtipo de verdad."
+        },
+        {
+          "texto": "Abierto/cerrado: añadir la caché ha obligado a modificar el repositorio original",
+          "porque": "No se ha modificado nada existente; el problema es cómo se comporta la clase nueva."
+        },
+        {
+          "texto": "Responsabilidad única: la clase mezcla la caché con la persistencia de pedidos",
+          "porque": "Puede tener una sola responsabilidad; lo grave es que incumple el contrato que dice implementar."
+        },
+        {
+          "texto": "Inversión de dependencias: el caso de uso pasa a depender de una clase concreta",
+          "porque": "El caso de uso sigue dependiendo de la interfaz; justo por eso le estalla el sustituto."
+        }
+      ],
+      "explicacion": "LSP: los subtipos deben poder sustituir a su tipo base sin alterar la corrección del programa. La salida es separar contratos (ISP) o cumplir el contrato completo. En hexagonal es vital: el adaptador en memoria y el de JPA deben comportarse igual ante el caso de uso.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e08",
+      "tipo": "test",
+      "concepto": "d1-ocp-lsp-isp",
+      "dificultad": 2,
+      "pregunta": "Hay que escribir un método que imprima solo las aves no voladoras (el pingüino sí, el águila no). ¿Con qué diseño es el compilador, y no el código del método, quien impide colar un águila?",
+      "opciones": [
+        {
+          "texto": "El método recibe una lista de `AveNoVoladora`; `Pinguino` hereda de ella y `Aguila` de `AveVoladora`",
+          "correcta": true,
+          "porque": "El tipo del parámetro hace de filtro: pasar un águila no compila y dentro del método no hay nada que distinguir."
+        },
+        {
+          "texto": "El método recibe una lista de `Ave` y descarta con `instanceof` las que sean de tipo `Aguila`",
+          "porque": "El `instanceof` es el síntoma: el método no puede tratar igual a todas las aves y hay que tocarlo con cada especie nueva."
+        },
+        {
+          "texto": "`Ave` declara `volar()` y `Pinguino` lo sobrescribe lanzando una excepción de «no soportado»",
+          "porque": "Es el repositorio de solo lectura con plumas: un subtipo que no cumple el contrato de su tipo base."
+        },
+        {
+          "texto": "`Ave` lleva un campo `boolean vuela` y el método filtra la lista consultando ese flag",
+          "porque": "Sigue aceptando cualquier ave y decide en ejecución; el error no se detecta al compilar."
+        }
+      ],
+      "explicacion": "Si un método necesita `instanceof` para apartar los subtipos que no sabe tratar, la jerarquía está mal cortada. Con `Ave`, `AveVoladora` y `AveNoVoladora` abstractas, cada método pide exactamente el tipo que sabe tratar y cualquier subtipo que reciba es sustituible. El error pasa de ejecución a compilación.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e09",
+      "tipo": "emparejar",
+      "concepto": "d1-ocp-lsp-isp",
+      "dificultad": 2,
+      "enunciado": "Une cada síntoma con el principio SOLID que incumple.",
+      "pares": [
+        {
+          "izq": "Negocio y marketing piden cambios sobre la misma clase",
+          "der": "S: responsabilidad única"
+        },
+        {
+          "izq": "Un `switch` por tipo de envío que crece con cada modalidad",
+          "der": "O: abierto/cerrado"
+        },
+        {
+          "izq": "Un repositorio de solo lectura que lanza en `guardar`",
+          "der": "L: sustitución de Liskov"
+        },
+        {
+          "izq": "Un `PedidoDao` con `exportarCsv()` y `reindexarBusqueda()`",
+          "der": "I: segregación de interfaces"
+        },
+        {
+          "izq": "`new StripeClient(apiKey)` dentro del servicio de negocio",
+          "der": "D: inversión de dependencias"
+        }
+      ],
+      "explicacion": "Sin SOLID no hay arquitectura. Y cada letra reaparece en el hexágono: un caso de uso por servicio (S), adaptadores nuevos sin tocar el núcleo (O), adaptador en memoria equivalente al de JPA (L), puertos finos (I) y puertos de salida definidos en `application` (D).",
+      "enClase": true
+    },
+    {
+      "id": "d1-e10",
+      "tipo": "test",
+      "concepto": "d1-dip",
+      "dificultad": 3,
+      "examen": true,
+      "pregunta": "Un equipo dice que ya aplica DIP: `ConfirmarPedidoService` recibe por constructor un `PedidoDao`, una interfaz del paquete `persistence` declarada como `PedidoDao extends JpaRepository<PedidoJpaEntity, UUID>`. ¿Tiene razón?",
+      "opciones": [
+        {
+          "texto": "No: la interfaz vive con la persistencia y habla de JPA; la flecha sigue apuntando a la tecnología",
+          "correcta": true,
+          "porque": "DIP exige que la abstracción la defina y la posea el negocio, en su lenguaje: `PedidoRepository` en `application.port.out`."
+        },
+        {
+          "texto": "Sí: el servicio depende de una interfaz y la recibe por constructor, que es lo que pide el principio",
+          "porque": "Eso es inyección de dependencias (la técnica). Falta la otra mitad de DIP: a quién pertenece la interfaz."
+        },
+        {
+          "texto": "Sí, siempre que la inyecte Spring: el contenedor IoC es quien se encarga de invertir la dependencia",
+          "porque": "El contenedor es solo la herramienta que cablea; puedes tener DI con Spring y seguir violando DIP."
+        },
+        {
+          "texto": "No: para cumplir DIP el servicio debería crear el repositorio con `new` y no depender de Spring",
+          "porque": "Un `new` del detalle es justo lo contrario: ata el servicio a una implementación imposible de sustituir."
+        }
+      ],
+      "explicacion": "DIP tiene dos mitades: depender de abstracciones y que esas abstracciones pertenezcan al módulo de alto nivel. Una interfaz que extiende `JpaRepository` y habla de `PedidoJpaEntity` es del detalle. Inyectar dependencias es técnica; invertirlas es diseño: la interfaz es de quien la necesita, no de quien la implementa.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e11",
+      "tipo": "cazar",
+      "concepto": "d1-dip",
+      "dificultad": 2,
+      "enunciado": "Este caso de uso funciona, pero no se puede probar sin arrastrar infraestructura. Marca las líneas que violan DIP.",
+      "contexto": "application/service/ConfirmarPedidoService.java",
+      "codigo": "package com.curso.pedidos.application.service;\n\nimport com.curso.pedidos.application.port.in.ConfirmarPedidoUseCase;\nimport com.curso.pedidos.domain.exception.PedidoNoEncontradoException;\nimport com.curso.pedidos.domain.model.Pedido;\nimport com.curso.pedidos.domain.model.PedidoId;\nimport com.curso.pedidos.infrastructure.adapter.out.persistence.*;\n\npublic class ConfirmarPedidoService implements ConfirmarPedidoUseCase {\n\n    private final InMemoryPedidoRepositoryAdapter pedidos =\n            new InMemoryPedidoRepositoryAdapter();\n\n    @Override\n    public void ejecutar(PedidoId id) {\n        Pedido pedido = pedidos.buscarPorId(id)\n                .orElseThrow(() -> new PedidoNoEncontradoException(id));\n        pedido.confirmar();\n        pedidos.guardar(pedido);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 7,
+          "porque": "`application` importa `infrastructure`: la flecha apunta hacia fuera. El caso de uso solo debería conocer el puerto `PedidoRepository`."
+        },
+        {
+          "linea": 11,
+          "porque": "El campo es del tipo concreto del adaptador. Debe ser del tipo del puerto, `PedidoRepository`, y llegar por constructor."
+        },
+        {
+          "linea": 12,
+          "porque": "Un `new` de infraestructura dentro del caso de uso: imposible sustituirlo por otro adaptador o por un doble en un test."
+        }
+      ],
+      "explicacion": "Se depende de abstracciones y se inyecta por constructor: un campo `PedidoRepository` que llega desde fuera. Así el mismo caso de uso funciona con el adaptador en memoria, con el de JPA o con un doble escrito a mano, y quien elige cuál es `BeanConfiguration`, no el servicio.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e12",
+      "tipo": "test",
+      "concepto": "d1-dip",
+      "dificultad": 1,
+      "pregunta": "El ejemplo de clase, en JavaScript. ¿Por qué la versión B se puede probar con un test unitario y la versión A no?",
+      "opciones": [
+        {
+          "texto": "Porque B recibe sus dependencias: el test le pasa una fecha fija y un `writer` falso",
+          "correcta": true,
+          "porque": "Al inyectar la fecha y la salida, el test controla la entrada y puede comprobar qué se ha escrito."
+        },
+        {
+          "texto": "Porque B tiene parámetros, y una librería de mocks solo intercepta funciones con parámetros",
+          "porque": "Tener parámetros no es la clave; lo que cuenta es que las dependencias ya no están fijadas dentro de la función."
+        },
+        {
+          "texto": "Porque en A `console.log` no existe durante los tests y la función lanzaría un error",
+          "porque": "Existe y funciona; el problema es que A decide por su cuenta la fecha y la salida, y el test no puede sustituirlas."
+        },
+        {
+          "texto": "Porque B ya no depende de ninguna fecha, y sin fechas el resultado es siempre el mismo",
+          "porque": "Sigue dependiendo de una fecha, pero ahora la decide quien llama: producción pasa la actual y el test una fija."
+        }
+      ],
+      "explicacion": "Lo que una función crea por dentro (`new Date()`, la consola, un `new` de infraestructura) queda fuera del alcance del test. Si lo recibe desde fuera, se puede sustituir. Es la misma idea por la que los casos de uso reciben sus puertos por constructor y el tiempo se inyecta como `Clock`.",
+      "enClase": true,
+      "codigo": "// Versión A\nfunction printDate() {\n  console.log(new Date());\n}\n\n// Versión B\nfunction printDate(date, writer) {\n  writer.log(date);\n}"
+    },
+    {
+      "id": "d1-e13",
+      "tipo": "multi",
+      "concepto": "d1-dip",
+      "dificultad": 3,
+      "pregunta": "«Programar contra interfaces» no significa una interfaz por clase: la interfaz va donde hay un borde. ¿Para cuáles de estas piezas del servicio de Pedidos está justificada?",
+      "opciones": [
+        {
+          "texto": "El cobro contra la pasarela de pagos",
+          "correcta": true,
+          "porque": "Es un sistema externo y el proveedor puede cambiar: `PasarelaDePago`, con un adaptador por proveedor y uno falso para los tests."
+        },
+        {
+          "texto": "El value object `Dinero`",
+          "porque": "No hay borde: es Java puro, inmutable y determinista; en los tests se usa el de verdad."
+        },
+        {
+          "texto": "El guardado y la búsqueda de pedidos",
+          "correcta": true,
+          "porque": "La persistencia es tecnología y quieres sustituirla en los tests: `PedidoRepository`."
+        },
+        {
+          "texto": "El mapper que convierte `Pedido` en `PedidoJpaEntity` dentro del adaptador",
+          "porque": "Es un detalle interno del adaptador, sin variantes ni nada externo que sustituir."
+        },
+        {
+          "texto": "El aviso al cliente cuando se confirma su pedido",
+          "correcta": true,
+          "porque": "Hoy es un email y mañana un SMS o una push: algo externo y que varía. `NotificadorPedidos`."
+        },
+        {
+          "texto": "El value object `Cantidad`",
+          "porque": "Igual que `Dinero`: no varía, no es externo y no hay nada que sustituir en un test."
+        }
+      ],
+      "explicacion": "Interfaz cuando hay un borde: algo externo, algo que puede variar o algo que quieres sustituir en los tests. Eso da exactamente los puertos de salida. Un mapper o un value object no necesitan interfaz; ponérsela es añadir ficheros sin invertir ninguna dependencia.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e14",
+      "tipo": "clasificar",
+      "concepto": "d1-dolores-capas",
+      "dificultad": 2,
+      "enunciado": "Síntomas del `PedidoService` en capas. ¿Cuál es la causa de fondo de cada uno?",
+      "categorias": [
+        {
+          "id": "infra",
+          "nombre": "El negocio depende de infraestructura concreta"
+        },
+        {
+          "id": "anemico",
+          "nombre": "Modelo anémico"
+        },
+        {
+          "id": "contrato",
+          "nombre": "Entidad JPA usada como contrato externo"
+        },
+        {
+          "id": "tx",
+          "nombre": "Transacción local y llamada remota mezcladas"
+        }
+      ],
+      "items": [
+        {
+          "texto": "El test unitario del servicio necesita mocks de `RestTemplate`, `KafkaTemplate` y `ObjectMapper`",
+          "categoria": "infra"
+        },
+        {
+          "texto": "Cambiar `RestTemplate` por `RestClient` obliga a tocar el servicio de negocio",
+          "categoria": "infra"
+        },
+        {
+          "texto": "Un `setEstado(\"ENVIADO\")` desde cualquier sitio es perfectamente legal",
+          "categoria": "anemico"
+        },
+        {
+          "texto": "El total del pedido se calcula en el servicio y en otros tres sitios más",
+          "categoria": "anemico"
+        },
+        {
+          "texto": "Renombrar una columna rompe a los consumidores del topic de Kafka",
+          "categoria": "contrato"
+        },
+        {
+          "texto": "La entidad lleva `@JsonIgnore` y `@JsonProperty`",
+          "categoria": "contrato"
+        },
+        {
+          "texto": "La pasarela tarda 10 s y una conexión de BD queda bloqueada 10 s",
+          "categoria": "tx"
+        },
+        {
+          "texto": "Se cobra al cliente, falla el `save` y el pedido no consta como pagado",
+          "categoria": "tx"
+        }
+      ],
+      "explicacion": "Detrás de casi todos los síntomas hay una causa estructural: la dependencia de código fuente va de negocio a infraestructura. De ahí salen los tests llenos de mocks, las reglas saltables del modelo anémico, la entidad que es a la vez tabla, DTO y evento, y la llamada HTTP atrapada dentro de `@Transactional`.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e15",
+      "tipo": "ordenar",
+      "concepto": "d1-dolores-capas",
+      "dificultad": 2,
+      "enunciado": "`confirmarYCobrar` es `@Transactional` y llama por HTTP a la pasarela. Ordena la secuencia que acaba en un cobro sin pedido pagado.",
+      "pasos": [
+        "Spring abre la transacción y toma una conexión de BD",
+        "El servicio carga el pedido y calcula el total",
+        "Llama por HTTP a la pasarela con la transacción todavía abierta",
+        "La pasarela cobra al cliente y responde que el cargo se ha hecho",
+        "`save` falla con un error de bloqueo optimista",
+        "La transacción hace rollback: en la BD el pedido no figura como pagado"
+      ],
+      "explicacion": "El rollback deshace lo que hizo la BD, pero no puede deshacer un cobro hecho en un sistema remoto: queda dinero cobrado sin pedido pagado. Además, mientras la pasarela tarda, la conexión de BD sigue ocupada. Mezclar transacción local y llamada remota es uno de los dolores clásicos de las capas.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e16",
+      "tipo": "multi",
+      "concepto": "d1-dolores-capas",
+      "dificultad": 3,
+      "pregunta": "Un equipo quiere arreglar su `PedidoService` en capas «con disciplina». ¿Cuáles de estas medidas invierten de verdad la dependencia entre el negocio y la infraestructura?",
+      "opciones": [
+        {
+          "texto": "Extraer `IPedidoService` y renombrar la clase a `PedidoServiceImpl`",
+          "porque": "La interfaz vive junto a su implementación y la persistencia sigue siendo un `JpaRepository`: no se ha invertido nada."
+        },
+        {
+          "texto": "Definir `PasarelaDePago` junto al negocio e implementarla en otra clase que usa `RestTemplate`",
+          "correcta": true,
+          "porque": "La abstracción es del negocio y el detalle depende de ella: cambiar de proveedor ya no toca el servicio."
+        },
+        {
+          "texto": "Devolver DTOs desde el controller en lugar de la entidad JPA",
+          "porque": "Arregla el borde de la API, pero el servicio sigue dependiendo de JPA y de la pasarela."
+        },
+        {
+          "texto": "Definir `PedidoRepository` junto al negocio, en términos de `Pedido`, y que una clase de persistencia lo implemente",
+          "correcta": true,
+          "porque": "Es el mismo movimiento hacia la BD: la flecha de código fuente pasa a apuntar al negocio."
+        },
+        {
+          "texto": "Mover las reglas a métodos de la entidad anotada con `@Entity`",
+          "porque": "Mejor que el modelo anémico, pero el modelo queda condicionado por el ORM: anotaciones, constructor vacío, colecciones `LAZY`."
+        }
+      ],
+      "explicacion": "Interfaces a todo, DTOs en el controller y lógica en la entidad JPA son las trampas habituales: mejoran algo, pero la dependencia de código fuente sigue yendo de negocio a infraestructura. Solo se invierte cuando la abstracción la define y la posee el negocio y el detalle la implementa. Repetido para cada sistema externo, eso es el hexágono.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e17",
+      "tema": "entidad-jpa-como-json",
+      "tipo": "test",
+      "concepto": "d1-dolores-capas",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "En un servicio Spring en capas (Controller → Service → Repository), renombrar una columna de la tabla `pedidos` rompe a los clientes de la API REST y a los consumidores del topic de Kafka. ¿Por qué?",
+      "opciones": [
+        {
+          "texto": "Porque la entidad JPA hace a la vez de tabla, de DTO de la API y de mensaje del evento",
+          "correcta": true,
+          "porque": "El controller la devuelve como JSON y el servicio la serializa a Kafka: un cambio de esquema se propaga a los tres contratos."
+        },
+        {
+          "texto": "Porque la llamada a Kafka se hace dentro del método anotado con `@Transactional`",
+          "porque": "Eso causa otro dolor (eventos que salen aunque haya rollback), pero no explica que cambie el formato del mensaje."
+        },
+        {
+          "texto": "Porque el servicio no tiene una interfaz propia delante del `JpaRepository` de pedidos",
+          "porque": "Aislar el repositorio ayuda a probar, pero si la entidad sigue saliendo por la API y por el topic, el contrato sigue atado a la tabla."
+        },
+        {
+          "texto": "Porque Hibernate regenera el esquema y Jackson ya no es capaz de serializar la entidad",
+          "porque": "Jackson la serializa igual; el problema es que el nombre nuevo llega tal cual a quien consume el JSON."
+        }
+      ],
+      "explicacion": "Una clase, tres contratos: esquema SQL, JSON de la API y mensaje de Kafka. `@JsonIgnore` y `@JsonProperty` en la entidad son el síntoma. En hexagonal cada borde tiene su propio modelo (entidad JPA en el adaptador de persistencia, DTO en el adaptador web) y el dominio no sabe nada de ninguno.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e18",
+      "tema": "regla-en-el-agregado",
+      "tipo": "test",
+      "concepto": "d1-dominio-rico",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "En el servicio de Pedidos hexagonal, ¿dónde debe vivir la regla «no se puede confirmar un pedido vacío»?",
+      "opciones": [
+        {
+          "texto": "En `Pedido.confirmar()`, dentro del agregado",
+          "correcta": true,
+          "porque": "La regla es de negocio y los datos (las líneas, el estado) son del pedido: él la protege."
+        },
+        {
+          "texto": "En `ConfirmarPedidoService`, antes de guardar",
+          "porque": "El caso de uso solo orquesta: buscar, llamar al dominio y guardar. Si la regla vive ahí, otro caso de uso se la puede saltar."
+        },
+        {
+          "texto": "En `PedidoController`, al validar la petición",
+          "porque": "El controller traduce HTTP; si la regla vive ahí, un listener de Kafka o un job la esquivan."
+        },
+        {
+          "texto": "En `PedidoPersistenceAdapter`, justo al persistir",
+          "porque": "En un adaptador no hay negocio, solo mapeo; y la regla desaparecería al cambiar de adaptador."
+        }
+      ],
+      "explicacion": "La lógica de negocio va dentro de las entidades del dominio; el caso de uso solo orquesta y los adaptadores solo traducen. Así la regla se cumple la invoque quien la invoque (REST, Kafka, un test) y se prueba con JUnit puro en milisegundos.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e19",
+      "tipo": "clasificar",
+      "concepto": "d1-dominio-rico",
+      "dificultad": 2,
+      "enunciado": "Al confirmar y cobrar un pedido ocurren todas estas cosas. ¿A quién le corresponde cada una?",
+      "categorias": [
+        {
+          "id": "dominio",
+          "nombre": "Dominio (`Pedido`)"
+        },
+        {
+          "id": "caso",
+          "nombre": "Caso de uso (`ConfirmarPedidoService`)"
+        },
+        {
+          "id": "adaptador",
+          "nombre": "Un adaptador"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Comprobar que el pedido está en `BORRADOR` antes de confirmarlo",
+          "categoria": "dominio"
+        },
+        {
+          "texto": "Calcular el total sumando los subtotales de las líneas",
+          "categoria": "dominio"
+        },
+        {
+          "texto": "Impedir que se añadan líneas a un pedido ya confirmado",
+          "categoria": "dominio"
+        },
+        {
+          "texto": "Pedir el pedido al puerto `PedidoRepository` y lanzar `PedidoNoEncontradoException` si no existe",
+          "categoria": "caso"
+        },
+        {
+          "texto": "Decidir el orden: confirmar, cobrar, marcar como pagado y guardar",
+          "categoria": "caso"
+        },
+        {
+          "texto": "Llamar al puerto `PasarelaDePago` con el total del pedido",
+          "categoria": "caso"
+        },
+        {
+          "texto": "Convertir el `Dinero` en céntimos para el JSON del proveedor",
+          "categoria": "adaptador"
+        },
+        {
+          "texto": "Traducir `PedidoNoEncontradoException` en un `404`",
+          "categoria": "adaptador"
+        },
+        {
+          "texto": "Convertir el `UUID` de la URL en un `PedidoId` y montar el comando",
+          "categoria": "adaptador"
+        }
+      ],
+      "explicacion": "Reglas e invariantes, al dominio. Orquestación (buscar, llamar al dominio, llamar a los puertos, guardar), al caso de uso. Traducción entre el mundo de fuera y el lenguaje del negocio, a los adaptadores. Si una regla aparece en el caso de uso o en un adaptador, está en el sitio equivocado.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e20",
+      "tipo": "cazar",
+      "concepto": "d1-dominio-rico",
+      "dificultad": 2,
+      "enunciado": "Este caso de uso está haciendo el trabajo del dominio. Marca las líneas que deberían desaparecer a cambio de un `pedido.confirmar()`.",
+      "contexto": "application/service/ConfirmarPedidoService.java",
+      "codigo": "public class ConfirmarPedidoService implements ConfirmarPedidoUseCase {\n\n    private final PedidoRepository pedidos;\n\n    public ConfirmarPedidoService(PedidoRepository pedidos) {\n        this.pedidos = pedidos;\n    }\n\n    @Override\n    public void ejecutar(PedidoId id) {\n        Pedido pedido = pedidos.buscarPorId(id)\n                .orElseThrow(() -> new PedidoNoEncontradoException(id));\n        if (pedido.estado() != BORRADOR) throw new IllegalStateException();\n        if (pedido.lineas().isEmpty()) throw new IllegalStateException();\n        pedido.setEstado(CONFIRMADO);\n        pedidos.guardar(pedido);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 13,
+          "porque": "La máquina de estados en el caso de uso, y con una excepción genérica. Es del agregado, que lanzaría `TransicionDeEstadoInvalidaException`."
+        },
+        {
+          "linea": 14,
+          "porque": "«No se confirma un pedido vacío» es una invariante del pedido: si vive aquí, cualquier otro caso de uso se la salta."
+        },
+        {
+          "linea": 15,
+          "porque": "Un setter de estado deja que cualquiera ponga cualquier estado. El cambio debe entrar por un método de negocio: `confirmar()`."
+        }
+      ],
+      "explicacion": "El caso de uso solo orquesta: buscar, `pedido.confirmar()`, guardar. Las dos comprobaciones y el cambio de estado son una sola operación de negocio que pertenece a `Pedido`. Con setters y reglas en el servicio tienes el modelo anémico de las capas con otro nombre.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e21",
+      "tipo": "ordenar",
+      "concepto": "d1-dominio-rico",
+      "dificultad": 2,
+      "enunciado": "Ordena lo que hace `ConfirmarPedidoService.ejecutar` cuando confirma y cobra un pedido.",
+      "pasos": [
+        "Busca el pedido en `PedidoRepository`; si no existe, lanza `PedidoNoEncontradoException`",
+        "Llama a `pedido.confirmar()`: el dominio valida la transición",
+        "Pide el cobro al puerto `PasarelaDePago` con `pedido.total()`",
+        "Si el resultado es un rechazo, lanza `PagoRechazadoException`",
+        "Llama a `pedido.marcarComoPagado()`",
+        "Guarda el pedido con `PedidoRepository.guardar`"
+      ],
+      "explicacion": "Confirmar va antes de cobrar: si el pedido está vacío o no es un borrador, el dominio lanza y nunca se llama a la pasarela. Y `marcarComoPagado()` exige que el pedido esté `CONFIRMADO`. El servicio no contiene reglas del pedido: solo decide el orden de las llamadas.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e22",
+      "tipo": "clasificar",
+      "concepto": "d1-entidad-vo-agregado",
+      "dificultad": 1,
+      "enunciado": "¿Cada característica describe a una entidad o a un value object?",
+      "categorias": [
+        {
+          "id": "entidad",
+          "nombre": "Entidad"
+        },
+        {
+          "id": "vo",
+          "nombre": "Value object"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Dos instancias son iguales si tienen el mismo id",
+          "categoria": "entidad"
+        },
+        {
+          "texto": "Dos instancias son iguales si coinciden todos sus atributos",
+          "categoria": "vo"
+        },
+        {
+          "texto": "Es inmutable: para «cambiarlo» se crea otro",
+          "categoria": "vo"
+        },
+        {
+          "texto": "Cambia de estado a lo largo de su vida y sigue siendo el mismo",
+          "categoria": "entidad"
+        },
+        {
+          "texto": "Se modifica solo con métodos de negocio como `confirmar()`",
+          "categoria": "entidad"
+        },
+        {
+          "texto": "Encaja de forma natural en un `record` de Java",
+          "categoria": "vo"
+        },
+        {
+          "texto": "Sustituye a un primitivo y valida su formato en un solo sitio",
+          "categoria": "vo"
+        },
+        {
+          "texto": "`Dinero`, `Cantidad`, `Email`",
+          "categoria": "vo"
+        }
+      ],
+      "explicacion": "Entidad: identidad e historia; igualdad por id, solo getters y cambios mediante métodos de negocio. Value object: sin identidad; inmutable, igualdad por valor y validación en el constructor, que en Java sale casi gratis con un `record`. Los ids tipados (`PedidoId`, `PizzaId`) también son value objects.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e23",
+      "tipo": "test",
+      "concepto": "d1-entidad-vo-agregado",
+      "dificultad": 1,
+      "pregunta": "¿Qué se gana declarando `record PizzaId(UUID valor)` y `record IngredientId(UUID valor)` en vez de usar `UUID` a secas para los dos identificadores?",
+      "opciones": [
+        {
+          "texto": "El compilador impide pasar o comparar el id de un ingrediente donde se espera el de una pizza",
+          "correcta": true,
+          "porque": "Son tipos distintos aunque por dentro lleven lo mismo: el error se detecta al compilar."
+        },
+        {
+          "texto": "La base de datos puede generar y almacenar los identificadores de una forma más eficiente",
+          "porque": "El tipo del id en el dominio no tiene que ver con cómo los genera o los guarda la BD."
+        },
+        {
+          "texto": "Las entidades pasan a compararse por todos sus atributos en lugar de compararse por su id",
+          "porque": "Al revés: el id tipado es un value object, pero la entidad sigue comparándose por su id."
+        },
+        {
+          "texto": "JPA puede mapear la clave primaria directamente, sin necesidad de escribir ningún mapper",
+          "porque": "Un id tipado más bien pide un paso de mapeo en el adaptador; se usa por seguridad de tipos, no por comodidad con el ORM."
+        }
+      ],
+      "explicacion": "Los ids tipados evitan mezclar identificadores: con `UUID` a secas, pasar el id de un ingrediente a un método que esperaba el de una pizza compila sin rechistar. En Pedidos son `PedidoId`, `ClienteId` y `ProductoId`, todos `record`, y una firma como `buscarPorId(PedidoId id)` ya dice qué id espera.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e24",
+      "tipo": "cazar",
+      "concepto": "d1-entidad-vo-agregado",
+      "dificultad": 3,
+      "enunciado": "Un compañero entrega el agregado `Pizza` del ejercicio de clase. Marca las líneas que rompen las reglas de una entidad o de un agregado.",
+      "contexto": "domain/model/Pizza.java (Java puro, sin Lombok)",
+      "codigo": "public class Pizza {\n\n    private final PizzaId id;\n    private final String name;\n    private Set<Ingredient> ingredients = new HashSet<>();\n\n    protected Pizza(PizzaId id, String name) {\n        this.id = id;\n        this.name = name;\n    }\n\n    public void addIngredient(Ingredient i) { ingredients.add(i); }\n    public void removeIngredient(Ingredient i) { ingredients.remove(i); }\n    public void setIngredients(Set<Ingredient> s) { this.ingredients = s; }\n    public Set<Ingredient> getIngredients() { return ingredients; }\n\n    public BigDecimal getPrice() {\n        return costeDeIngredientes().multiply(MARGEN);   // coste x 1,2\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        if (!(o instanceof Pizza otra)) return false;\n        return name.equals(otra.name);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 14,
+          "porque": "Un setter que sustituye la colección entera se salta `addIngredient`/`removeIngredient`, la única puerta del agregado a sus ingredientes."
+        },
+        {
+          "linea": 15,
+          "porque": "Devuelve el `Set` real: desde fuera cualquiera puede hacer `getIngredients().clear()`. Debe devolver una copia o una vista no modificable."
+        },
+        {
+          "linea": 24,
+          "porque": "Una entidad es igual a otra si tiene el mismo id, no el mismo nombre: dos pizzas distintas pueden llamarse igual."
+        }
+      ],
+      "explicacion": "El agregado controla sus colecciones: solo se tocan con `addIngredient`/`removeIngredient` y hacia fuera sale una copia. La entidad se compara por id (y `hashCode` va a juego). El constructor protegido (para rehidratar) y el precio calculado en un getter, sin setter, son correctos.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e25",
+      "tipo": "vf",
+      "concepto": "d1-entidad-vo-agregado",
+      "dificultad": 2,
+      "afirmacion": "Dos `Dinero` de 10,00 EUR creados por separado son iguales entre sí; dos `Pedido` con el mismo cliente y las mismas líneas, pero con distinto id, no lo son.",
+      "respuesta": true,
+      "explicacion": "`Dinero` es un value object: no tiene identidad y se compara por valor (el `equals` del `record` compara importe y moneda). `Pedido` es una entidad: su identidad es el `PedidoId`, así que dos pedidos con idéntico contenido siguen siendo pedidos distintos.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e26",
+      "tipo": "test",
+      "concepto": "d1-factoria-guard",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "Un método de negocio puede avisar de que una regla no se cumple con el patrón Guard o con el patrón Result. ¿Qué los distingue?",
+      "opciones": [
+        {
+          "texto": "Guard valida y lanza una excepción sin tocar el estado; Result devuelve un objeto de éxito o fallo",
+          "correcta": true,
+          "porque": "Los dos protegen la regla; cambia el canal: una excepción frente a un valor de retorno que el llamante inspecciona."
+        },
+        {
+          "texto": "Guard valida en el controller antes de entrar al caso de uso; Result valida en el dominio tras guardar",
+          "porque": "Los dos viven donde vive la regla: dentro del método de negocio, y siempre antes de modificar nada."
+        },
+        {
+          "texto": "Guard cambia el estado y lanza la excepción si algo falla después; Result deshace el cambio realizado",
+          "porque": "En Guard la comprobación va primero: si lanza, el objeto queda exactamente como estaba."
+        },
+        {
+          "texto": "Guard es para las entidades y Result para los value objects, que al ser inmutables no pueden lanzar",
+          "porque": "Un value object también valida con excepciones en su constructor: `Cantidad` rechaza un valor menor o igual que cero."
+        }
+      ],
+      "explicacion": "`Pedido.confirmar()` es un Guard: comprueba estado y líneas, lanza una excepción de dominio si algo no se cumple y solo si todo es válido cambia a `CONFIRMADO`. Con Result el método devolvería un valor que representa éxito o fallo y el llamante tendría que inspeccionarlo. En ambos casos la regla sigue dentro del dominio.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e27",
+      "tipo": "ordenar",
+      "concepto": "d1-factoria-guard",
+      "dificultad": 2,
+      "enunciado": "A `ConfirmarPedidoService` le llega un pedido vacío. Ordena lo que ocurre, sabiendo que `Pedido.confirmar()` aplica el patrón Guard.",
+      "pasos": [
+        "El caso de uso recupera el pedido del repositorio y llama a `pedido.confirmar()`",
+        "`confirmar()` comprueba sus precondiciones antes de modificar nada",
+        "Detecta que no hay líneas y lanza una excepción de dominio",
+        "La excepción sale del caso de uso: no se llega a `guardar` y el pedido sigue en `BORRADOR`"
+      ],
+      "explicacion": "Guard: primero se valida y solo después se cambia el estado. Como la excepción salta antes de tocar nada, el pedido queda exactamente como estaba y el caso de uso no tiene que deshacer nada: sencillamente no llega a `guardar`. Con el patrón Result, `confirmar()` devolvería el fallo como valor y el caso de uso tendría que inspeccionarlo.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e28",
+      "tipo": "huecos",
+      "concepto": "d1-factoria-guard",
+      "dificultad": 3,
+      "enunciado": "Completa el agregado `Pizza` y el mapper del adaptador de persistencia que lo reconstruye desde la BD.",
+      "codigo": "public class Pizza {\n\n    // protected: fuera del dominio solo se usa para {{1}}\n    protected Pizza(PizzaId id, String name) {\n        this.id = id;\n        this.name = name;\n    }\n\n    public static Pizza create(String name) {     // uso: {{2}}\n        Pizza pizza = new Pizza(PizzaId.nuevo(), name);\n        pizza.registrar(new PizzaCreada(pizza.id));\n        return pizza;\n    }\n}\n\n// --- adaptador de persistencia: otro paquete, new Pizza(...) no compila\nclass Hidrate extends Pizza {\n    Hidrate(PizzaId id, String name) { super(id, name); }\n}\n\nPizza toEntity(PizzaJpa jpa) {                    // fila JPA -> dominio\n    return {{3}}(new PizzaId(jpa.getId()), jpa.getName());\n}",
+      "huecos": {
+        "1": {
+          "correcta": "rehidratar desde la BD",
+          "distractores": [
+            "dar de alta pizzas nuevas",
+            "crear pizzas desde el controller"
+          ],
+          "porque": "El constructor no valida ni lanza eventos: desde fuera solo reconstruye algo que ya existía. Por eso no es público."
+        },
+        "2": {
+          "correcta": "alta real: aquí nace el evento",
+          "distractores": [
+            "leer una pizza ya guardada",
+            "copiar el estado de la fila JPA"
+          ],
+          "porque": "`create` genera el id nuevo y registra `PizzaCreada`: es el único camino para dar de alta una pizza."
+        },
+        "3": {
+          "correcta": "new Hidrate",
+          "distractores": [
+            "Pizza.create",
+            "new Pizza",
+            "new PizzaJpa"
+          ],
+          "porque": "`Pizza.create` daría de alta otra pizza, con id nuevo y evento de alta; `new Pizza(...)` no compila desde otro paquete; y `PizzaJpa` es la clase de persistencia, no el dominio."
+        }
+      },
+      "explicacion": "Dos puertas distintas: `create` para el alta (ahí nace el evento) y un constructor protegido solo para rehidratar. El adaptador entra por una subclase que llama a `super(...)`: si el constructor de `Pizza` cambia, el compilador avisa. El dominio no se abre con un constructor público ni con setters para contentar a la persistencia.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e29",
+      "tema": "regla-de-dependencia",
+      "tipo": "test",
+      "concepto": "d1-puertos-adaptadores",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Qué dice la regla de dependencia de la arquitectura hexagonal?",
+      "opciones": [
+        {
+          "texto": "Las dependencias de código fuente solo apuntan hacia dentro, hacia el negocio",
+          "correcta": true,
+          "porque": "La infraestructura conoce a la aplicación y esta al dominio, nunca al revés: el negocio no se entera de los cambios de tecnología."
+        },
+        {
+          "texto": "Cada capa solo puede llamar a la inmediatamente inferior: controller, servicio y repositorio",
+          "porque": "Esa es la regla de las capas clásicas, donde el negocio acaba dependiendo de la capa de datos."
+        },
+        {
+          "texto": "El dominio puede usar los adaptadores siempre que se los inyecte Spring y no haga un `new`",
+          "porque": "El dominio no importa nada de fuera, lo cablee quien lo cablee: ni adaptadores ni Spring."
+        },
+        {
+          "texto": "Los adaptadores de entrada dependen de la aplicación, y la aplicación de los de salida",
+          "porque": "En la salida la flecha también se invierte: el adaptador implementa un puerto que define la aplicación."
+        }
+      ],
+      "explicacion": "`domain` no importa nada de `application` ni de `infrastructure`; `application` importa `domain`, nunca `infrastructure`; ni `domain` ni `application` importan Spring, JPA o Jackson. El flujo de control puede ir hacia fuera (el caso de uso acaba llamando a la BD), pero la dependencia de código fuente siempre va hacia dentro.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e30",
+      "tipo": "vf",
+      "concepto": "d1-puertos-adaptadores",
+      "dificultad": 1,
+      "afirmacion": "Cockburn dibujó un hexágono porque una aplicación bien diseñada tiene seis tipos de puerto: tres de entrada y tres de salida.",
+      "respuesta": false,
+      "explicacion": "El seis no significa nada. Cockburn quería romper el dibujo de capas apiladas (un arriba y un abajo) y necesitaba una figura con lados suficientes para pintar varios puertos. Lo que importa es la topología: un dentro y un fuera. El nombre del patrón es Ports and Adapters.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e31",
+      "tipo": "multi",
+      "concepto": "d1-puertos-adaptadores",
+      "dificultad": 2,
+      "pregunta": "¿Cuáles de estas tareas puede hacer legítimamente un adaptador?",
+      "opciones": [
+        {
+          "texto": "Convertir un `Dinero` en céntimos para el JSON que espera el proveedor de pagos",
+          "correcta": true,
+          "porque": "Es traducción pura entre el lenguaje del negocio y el de la tecnología."
+        },
+        {
+          "texto": "Rechazar la confirmación de un pedido porque no tiene líneas",
+          "porque": "Es una regla de negocio: vive en `Pedido.confirmar()`. En un adaptador no hay negocio."
+        },
+        {
+          "texto": "Traducir una `PedidoException` en una respuesta HTTP `422`",
+          "correcta": true,
+          "porque": "El dominio lanza excepciones de negocio; qué código HTTP les corresponde es cosa del adaptador web."
+        },
+        {
+          "texto": "Decidir que, tras confirmar, hay que cobrar y después guardar",
+          "porque": "Eso es orquestación: le corresponde al caso de uso."
+        },
+        {
+          "texto": "Usar anotaciones de Spring y clases de JPA",
+          "correcta": true,
+          "porque": "Los adaptadores están fuera: pueden usar el framework libremente."
+        },
+        {
+          "texto": "Aplicar un 10 % de descuento a los pedidos de más de 100 € antes de cobrar",
+          "porque": "Otra regla de negocio; si vive en el adaptador, desaparece al cambiar de proveedor."
+        },
+        {
+          "texto": "Convertir la fila leída de la BD en un objeto `Pedido` del dominio",
+          "correcta": true,
+          "porque": "Mapear de fuera hacia dentro, y al revés, es exactamente su trabajo."
+        }
+      ],
+      "explicacion": "Un adaptador es un traductor: convierte lo de fuera en objetos del dominio y al revés, y puede usar toda la tecnología que quiera. Lo que no puede contener son reglas de negocio (van en el dominio) ni orquestación (va en el caso de uso).",
+      "enClase": true
+    },
+    {
+      "id": "d1-e32",
+      "tipo": "cazar",
+      "concepto": "d1-puertos-adaptadores",
+      "dificultad": 2,
+      "enunciado": "El adaptador de la pasarela de pagos debería limitarse a traducir. Marca las líneas que no son traducción.",
+      "contexto": "infrastructure/adapter/out/payment/StripeLikePasarelaAdapter.java",
+      "codigo": "class StripeLikePasarelaAdapter implements PasarelaDePago {\n\n    private final RestClient restClient;\n    // ... constructor\n\n    @Override\n    public ResultadoPago cobrar(PedidoId id, Dinero importe, String token) {\n        if (importe.esMayorOIgualQue(TOPE_DE_LA_TIENDA))\n            return new Rechazado(\"la tienda no admite pedidos tan altos\");\n        int centimos = importe.importe().movePointRight(2).intValueExact();\n        var cuerpo = Map.of(\"amount\", centimos, \"source\", token);\n        CargoResponse resp = restClient.post().uri(\"/v1/charges\")\n                .body(cuerpo).retrieve().body(CargoResponse.class);\n        return \"succeeded\".equals(resp.status())\n                ? new Aprobado(resp.id())\n                : new Rechazado(resp.status());\n    }\n}",
+      "culpables": [
+        {
+          "linea": 8,
+          "porque": "«La tienda no admite pedidos por encima de un tope» es una regla de negocio: debe estar en el dominio, no escondida en el adaptador de un proveedor."
+        },
+        {
+          "linea": 9,
+          "porque": "El adaptador decide por su cuenta un rechazo de negocio sin haber hablado con la pasarela; si mañana cambia el proveedor, la regla desaparece."
+        }
+      ],
+      "explicacion": "En un adaptador no hay negocio, solo mapeo: aquí, y solo aquí, viven la URL, los céntimos y el JSON del proveedor. Convertir `Dinero` a céntimos e interpretar `succeeded` es traducir. Un tope de importe que pone la tienda es una regla del negocio y debe cumplirse con cualquier pasarela.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e33",
+      "tipo": "dependencia",
+      "concepto": "d1-puertos-adaptadores",
+      "dificultad": 1,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "relacion": "anota con",
+      "destino": {
+        "zona": "framework",
+        "nombre": "@Entity (jakarta.persistence)"
+      },
+      "permitida": false,
+      "explicacion": "El dominio es Java puro: ni `domain` ni `application` importan Spring, JPA ni Jackson. Con `@Entity` el modelo queda condicionado por el ORM (constructor vacío, colecciones `LAZY`, proxies). La entidad JPA vive en el adaptador de persistencia y un mapper traduce. Saltarse esta regla solo cabe como decisión pragmática que el equipo toma a sabiendas.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e34",
+      "tipo": "dependencia",
+      "concepto": "d1-puertos-adaptadores",
+      "dificultad": 3,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PedidoRepository (application.port.out)"
+      },
+      "permitida": false,
+      "explicacion": "En la estructura del curso `PedidoRepository` es un puerto de salida de `application.port.out`, y `domain` no importa nada de `application`: el dominio ni siquiera conoce los puertos. Es el caso de uso quien busca el pedido, le pide que haga algo y lo guarda. Ojo: en algunos diagramas de DDD la interfaz del repositorio se dibuja dentro del dominio; aun así, una entidad no se guarda a sí misma."
+    },
+    {
+      "id": "d1-e35",
+      "tipo": "clasificar",
+      "concepto": "d1-driving-driven",
+      "dificultad": 3,
+      "enunciado": "Clasifica cada pieza del servicio de Pedidos según su papel en el hexágono.",
+      "categorias": [
+        {
+          "id": "dominio",
+          "nombre": "Dominio"
+        },
+        {
+          "id": "puerto-in",
+          "nombre": "Puerto de entrada"
+        },
+        {
+          "id": "puerto-out",
+          "nombre": "Puerto de salida"
+        },
+        {
+          "id": "adaptador-in",
+          "nombre": "Adaptador de entrada"
+        },
+        {
+          "id": "adaptador-out",
+          "nombre": "Adaptador de salida (o detalle suyo)"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`PedidoKafkaListener`",
+          "categoria": "adaptador-in",
+          "porque": "Mensajería que conduce un caso de uso."
+        },
+        {
+          "texto": "`NotificadorPedidos`: interfaz con la que el caso de uso pide avisar al cliente",
+          "categoria": "puerto-out",
+          "porque": "Interfaz que la aplicación necesita, en lenguaje de negocio."
+        },
+        {
+          "texto": "`EstadoPedido`: el enum `BORRADOR`, `CONFIRMADO`, `PAGADO`…",
+          "categoria": "dominio",
+          "porque": "Vocabulario del negocio, Java puro."
+        },
+        {
+          "texto": "`CancelarPedidoUseCase`",
+          "categoria": "puerto-in",
+          "porque": "Lo que la aplicación ofrece; lo implementa `CancelarPedidoService`."
+        },
+        {
+          "texto": "`EmailNotificadorAdapter`",
+          "categoria": "adaptador-out",
+          "porque": "Implementa `NotificadorPedidos` con tecnología de correo."
+        },
+        {
+          "texto": "`PedidoJpaRepository` (interfaz de Spring Data)",
+          "categoria": "adaptador-out",
+          "porque": "No es un puerto aunque sea una interfaz: lo usa `PedidoPersistenceAdapter` por dentro."
+        },
+        {
+          "texto": "Un job `@Scheduled` que cancela borradores antiguos",
+          "categoria": "adaptador-in",
+          "porque": "Conduce a `CancelarPedidoUseCase`, igual que lo haría un controller."
+        },
+        {
+          "texto": "`Dinero`: importe y moneda, sin ninguna tecnología",
+          "categoria": "dominio",
+          "porque": "Value object del dominio."
+        },
+        {
+          "texto": "`PasarelaDePago`: interfaz con la que el caso de uso pide cobrar",
+          "categoria": "puerto-out",
+          "porque": "La aplicación la define y un adaptador la implementa."
+        },
+        {
+          "texto": "Un test JUnit que llama a `ConfirmarPedidoUseCase`",
+          "categoria": "adaptador-in",
+          "porque": "Para Cockburn, un test automatizado es un actor más que conduce la aplicación."
+        }
+      ],
+      "explicacion": "Truco: ¿quién inicia la conversación? Si lo de fuera llama a la aplicación, es entrada; si la aplicación llama a lo de fuera, es salida. Los puertos son interfaces en lenguaje de negocio definidas por la aplicación. `PedidoJpaRepository` es una interfaz, pero de Spring Data: un detalle interno del adaptador de persistencia.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e36",
+      "tema": "controlador-y-puerto-de-entrada",
+      "tipo": "test",
+      "concepto": "d1-driving-driven",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "En el lado driving (de entrada) del hexágono, ¿quién implementa el puerto `ConfirmarPedidoUseCase` y quién lo usa?",
+      "opciones": [
+        {
+          "texto": "Lo implementa `ConfirmarPedidoService` y lo usa `PedidoController`",
+          "correcta": true,
+          "porque": "El puerto de entrada es lo que la aplicación ofrece: lo implementa el caso de uso y lo llaman los adaptadores."
+        },
+        {
+          "texto": "Lo implementa `PedidoController` y lo usa `ConfirmarPedidoService`",
+          "porque": "Es el esquema del lado de salida puesto al revés: el controller no implementa puertos, los llama."
+        },
+        {
+          "texto": "Lo implementa `PedidoPersistenceAdapter` y lo usa `ConfirmarPedidoService`",
+          "porque": "Ese adaptador implementa un puerto de salida (`PedidoRepository`), no uno de entrada."
+        },
+        {
+          "texto": "Lo implementa `Pedido` y lo usa `ConfirmarPedidoService`",
+          "porque": "El dominio no conoce los puertos: no implementa interfaces de `application`."
+        }
+      ],
+      "explicacion": "Entrada (driving): la aplicación implementa el puerto y el adaptador lo usa. Salida (driven): la aplicación define el puerto y el adaptador lo implementa. En los dos lados, la flecha de dependencia va del adaptador al puerto.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e37",
+      "tipo": "dependencia",
+      "concepto": "d1-driving-driven",
+      "dificultad": 1,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "PedidoController"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "puerto-in",
+        "nombre": "CrearPedidoUseCase"
+      },
+      "permitida": true,
+      "explicacion": "El adaptador de entrada usa el puerto de entrada: depende de la interfaz, no de la clase que la implementa. La flecha va de fuera hacia dentro, como manda la regla. Por eso el mismo caso de uso puede conducirse desde REST, desde Kafka o desde un test sin enterarse.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e38",
+      "tipo": "dependencia",
+      "concepto": "d1-driving-driven",
+      "dificultad": 1,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoPersistenceAdapter"
+      },
+      "relacion": "implementa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PedidoRepository"
+      },
+      "permitida": true,
+      "explicacion": "Aquí está la inversión: en ejecución el caso de uso llama a la BD, pero en el código fuente es el adaptador quien depende del puerto que definió la aplicación. En los dos lados del hexágono la flecha va del adaptador al puerto; solo cambia el verbo: en la entrada lo usa, en la salida lo implementa.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e39",
+      "tipo": "dependencia",
+      "concepto": "d1-driving-driven",
+      "dificultad": 2,
+      "origen": {
+        "zona": "puerto-out",
+        "nombre": "PedidoRepository (application.port.out)"
+      },
+      "relacion": "extiende",
+      "destino": {
+        "zona": "framework",
+        "nombre": "JpaRepository (Spring Data)"
+      },
+      "permitida": false,
+      "explicacion": "El puerto de salida lo define la aplicación en lenguaje de negocio: `guardar(Pedido)`, `buscarPorId(PedidoId)`. Si extiende `JpaRepository`, `application` importa Spring Data y el caso de uso vuelve a hablar de JPA: es el «bad camuflado» de DIP. La interfaz de Spring Data (`PedidoJpaRepository`) es un detalle interno del adaptador de persistencia, que es quien implementa el puerto."
+    },
+    {
+      "id": "d1-e40",
+      "tipo": "huecos",
+      "concepto": "d1-driving-driven",
+      "dificultad": 2,
+      "enunciado": "Completa quién usa y quién implementa cada puerto al confirmar y cobrar un pedido.",
+      "codigo": "// infrastructure.adapter.in.web\nclass PedidoController {\n    private final {{1}} confirmarPedido;\n}\n\n// application.service\npublic class ConfirmarPedidoService implements {{2}} {\n    private final {{3}} pedidos;\n    private final PasarelaDePago pasarela;\n}\n\n// infrastructure.adapter.out.payment\nclass StripeLikePasarelaAdapter implements {{4}} {\n    private final RestClient restClient;\n}",
+      "huecos": {
+        "1": {
+          "correcta": "ConfirmarPedidoUseCase",
+          "distractores": [
+            "ConfirmarPedidoService",
+            "PedidoRepository"
+          ],
+          "porque": "El adaptador de entrada depende del puerto de entrada, no de la clase que lo implementa."
+        },
+        "2": {
+          "correcta": "ConfirmarPedidoUseCase",
+          "distractores": [
+            "PedidoRepository",
+            "PasarelaDePago"
+          ],
+          "porque": "El caso de uso implementa lo que la aplicación ofrece; los puertos de salida los usa, no los implementa."
+        },
+        "3": {
+          "correcta": "PedidoRepository",
+          "distractores": [
+            "PedidoPersistenceAdapter",
+            "PedidoJpaRepository"
+          ],
+          "porque": "El servicio solo conoce el puerto de salida; el adaptador y Spring Data quedan fuera."
+        },
+        "4": {
+          "correcta": "PasarelaDePago",
+          "distractores": [
+            "ConfirmarPedidoUseCase",
+            "RestClient"
+          ],
+          "porque": "El adaptador de salida implementa el puerto que definió la aplicación y usa la tecnología por dentro."
+        }
+      },
+      "explicacion": "Entrada: el adaptador usa el puerto y el caso de uso lo implementa. Salida: el caso de uso usa el puerto y el adaptador lo implementa. Ningún tipo de `infrastructure` aparece en `application`, y el controller no nombra al servicio concreto.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e41",
+      "tipo": "ordenar",
+      "concepto": "d1-crear-pedido",
+      "dificultad": 1,
+      "enunciado": "Ordena el viaje de un `POST /api/pedidos` por el hexágono.",
+      "pasos": [
+        "Spring convierte el JSON de la petición en un `CrearPedidoRequest`",
+        "`PedidoController` traduce el request a un `CrearPedidoCommand` con tipos de dominio",
+        "El controller llama a `CrearPedidoUseCase.ejecutar(command)`",
+        "`CrearPedidoService` crea el agregado con `Pedido.crear(...)` y le añade las líneas",
+        "El servicio llama a `PedidoRepository.guardar(pedido)`",
+        "`InMemoryPedidoRepositoryAdapter` almacena el pedido",
+        "El controller responde `201 Created` con un `PedidoCreadoResponse`"
+      ],
+      "explicacion": "Cada traducción ocurre en su borde: de JSON a DTO y de DTO a comando en el adaptador web; el caso de uso solo habla con el dominio y con su puerto de salida; y el `Pedido` nunca cruza la frontera HTTP, ni al entrar ni al salir."
+    },
+    {
+      "id": "d1-e42",
+      "tema": "traducir-a-http",
+      "tipo": "test",
+      "concepto": "d1-crear-pedido",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "`ConfirmarPedidoService` lanza `PedidoNoEncontradoException`. ¿Dónde se decide que eso es un `404`, y por qué ahí?",
+      "opciones": [
+        {
+          "texto": "En el adaptador web, con un `@RestControllerAdvice`: HTTP es un detalle de ese adaptador",
+          "correcta": true,
+          "porque": "Otro adaptador traducirá la misma excepción a su manera: un listener de Kafka quizá reintente o la mande a una DLQ."
+        },
+        {
+          "texto": "En el caso de uso, lanzando directamente una `ResponseStatusException` con `NOT_FOUND`",
+          "porque": "Mete HTTP y Spring en `application`: el caso de uso ya no serviría igual desde Kafka o desde un test."
+        },
+        {
+          "texto": "En la propia excepción de dominio, anotándola con `@ResponseStatus` para que Spring la traduzca",
+          "porque": "Es una anotación de Spring Web dentro de `domain`: el dominio pasaría a conocer el protocolo."
+        },
+        {
+          "texto": "En el adaptador de persistencia, que es quien detecta que el pedido no existe en la BD",
+          "porque": "El adaptador de salida devuelve un `Optional` vacío; no sabe quién preguntó ni por qué canal."
+        }
+      ],
+      "explicacion": "El dominio y la aplicación lanzan excepciones con nombre de negocio; cada adaptador de entrada decide qué significan en su protocolo. En el web, `ManejadorDeErrores` traduce `PedidoNoEncontradoException` a `404` y el resto de `PedidoException` a `422`."
+    },
+    {
+      "id": "d1-e43",
+      "tipo": "dependencia",
+      "concepto": "d1-crear-pedido",
+      "dificultad": 2,
+      "origen": {
+        "zona": "config",
+        "nombre": "BeanConfiguration"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "InMemoryPedidoRepositoryAdapter"
+      },
+      "permitida": true,
+      "explicacion": "La configuración es el único sitio que conoce a todos: crea el adaptador concreto y se lo pasa al caso de uso como `PedidoRepository`. Vive en `infrastructure.config`, así que no rompe la regla: es infraestructura que conoce a otra pieza de infraestructura. Cambiar al adaptador JPA es tocar ese `@Bean`, no el caso de uso."
+    },
+    {
+      "id": "d1-e44",
+      "tema": "test-regla-del-agregado",
+      "tipo": "test",
+      "concepto": "d1-testing-dobles",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "En el servicio de Pedidos hexagonal quieres probar la regla «no se confirma un pedido vacío». ¿Qué test le corresponde?",
+      "opciones": [
+        {
+          "texto": "JUnit puro sobre `Pedido`: crear, llamar a `confirmar()` y esperar la excepción",
+          "correcta": true,
+          "porque": "La regla vive en el dominio, que es Java puro: no hace falta Spring ni BD y corre en milisegundos."
+        },
+        {
+          "texto": "Un `@SpringBootTest` con Testcontainers, para comprobar la regla contra una BD real",
+          "porque": "Es lo que obligan a hacer las capas: de 5 a 20 segundos para probar un `if`."
+        },
+        {
+          "texto": "Un test del servicio con Mockito, con un mock por cada colaborador del caso de uso",
+          "porque": "Probaría interacciones, no la regla, y se rompería con cualquier refactor interno."
+        },
+        {
+          "texto": "Un `@WebMvcTest` del controller que envíe la petición y compruebe que llega un `422`",
+          "porque": "Ese test comprueba la traducción HTTP; la regla ya debe estar probada más abajo."
+        }
+      ],
+      "explicacion": "Cada cosa se prueba en su nivel: reglas en el dominio con JUnit puro; orquestación en el caso de uso con dobles en memoria; traducción HTTP con `@WebMvcTest`; y unos pocos `@SpringBootTest` para el cableado. Si para probar un `if` de negocio necesitas Docker, tu negocio vive en el sitio equivocado.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e45",
+      "tipo": "test",
+      "concepto": "d1-testing-dobles",
+      "dificultad": 2,
+      "pregunta": "`CrearPedidoServiceTest` usa `InMemoryPedidoRepositoryAdapter` en lugar de un mock de Mockito de `PedidoRepository`. ¿Qué se gana?",
+      "opciones": [
+        {
+          "texto": "Se comprueba que el pedido está guardado y es correcto, no solo que se llamó a `guardar`",
+          "correcta": true,
+          "porque": "Prueba comportamiento y estado; el test no se rompe si mañana el servicio llama dos veces a `guardar`."
+        },
+        {
+          "texto": "El test ejercita de paso el mismo adaptador que se usará en producción con JPA y PostgreSQL",
+          "porque": "El adaptador en memoria no es el de producción; el de JPA tendrá sus propios tests contra una BD real."
+        },
+        {
+          "texto": "Mockito no es capaz de crear dobles de interfaces que no estén registradas como beans de Spring",
+          "porque": "Mockito puede simular cualquier interfaz; no se evita por una limitación técnica, sino por lo que se quiere verificar."
+        },
+        {
+          "texto": "El contexto de Spring del test arranca bastante más rápido al tener un bean menos que simular",
+          "porque": "No hay contexto de Spring: el servicio se construye con `new` y sus colaboradores en memoria."
+        }
+      ],
+      "explicacion": "Gracias a DIP el caso de uso se prueba con dobles escritos a mano: sin Mockito, sin Spring y sin BD. Con un mock verificas interacciones («se llamó a `guardar` con algo»); con el adaptador en memoria verificas el resultado («el pedido está guardado y es correcto»), y el test resiste los refactors internos."
+    },
+    {
+      "id": "d1-e46",
+      "tipo": "emparejar",
+      "concepto": "d1-testing-dobles",
+      "dificultad": 2,
+      "enunciado": "Une cada pieza con el test que le corresponde en la pirámide.",
+      "pares": [
+        {
+          "izq": "`Pedido` y sus reglas",
+          "der": "JUnit puro, sin Spring ni dobles"
+        },
+        {
+          "izq": "`CrearPedidoService`",
+          "der": "Servicio creado con `new` y un repositorio en memoria"
+        },
+        {
+          "izq": "`PedidoController`",
+          "der": "`@WebMvcTest` con el puerto de entrada simulado con Mockito"
+        },
+        {
+          "izq": "El arranque y el cableado de beans",
+          "der": "Unos pocos `@SpringBootTest` de humo"
+        }
+      ],
+      "explicacion": "La pirámide que deja el hexágono: muchos tests de dominio y de casos de uso que corren en milisegundos, tests de adaptador que prueban solo la traducción (aquí Mockito sí tiene sentido, porque el caso de uso ya está probado) y muy pocos tests con el contexto completo."
+    },
+    {
+      "id": "d1-e47",
+      "tipo": "huecos",
+      "concepto": "d1-testing-dobles",
+      "dificultad": 2,
+      "enunciado": "Completa el test del caso de uso para que corra sin Spring, sin Mockito y sin BD.",
+      "codigo": "{{1}}\nclass ConfirmarPedidoServiceTest {\n\n    private final PedidoRepository repo = new {{2}}();\n    private final PasarelaFalsa pasarela = new PasarelaFalsa();\n    private final ConfirmarPedidoService service = {{3}};\n\n    @Test\n    void no_cobra_un_pedido_cancelado() {\n        Pedido cancelado = Pedido.crear(ClienteId.nuevo());\n        cancelado.cancelar();\n        repo.guardar(cancelado);\n\n        assertThatThrownBy(() -> service.ejecutar(\n                new ConfirmarPedidoCommand(cancelado.id(), \"tok\")))\n                .isInstanceOf({{4}}.class);\n        assertThat(pasarela.cobros).isZero();\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "// sin anotaciones: JUnit puro",
+          "distractores": [
+            "@SpringBootTest",
+            "@WebMvcTest(PedidoController.class)",
+            "@Testcontainers"
+          ],
+          "porque": "No hay contexto que levantar: todo se construye con `new`."
+        },
+        "2": {
+          "correcta": "InMemoryPedidoRepositoryAdapter",
+          "distractores": [
+            "PedidoPersistenceAdapter",
+            "PedidoJpaRepository"
+          ],
+          "porque": "El doble implementa el puerto igual que el adaptador real, pero sobre un mapa en memoria."
+        },
+        "3": {
+          "correcta": "new ConfirmarPedidoService(repo, pasarela)",
+          "distractores": [
+            "context.getBean(ConfirmarPedidoService.class)",
+            "mock(ConfirmarPedidoService.class)"
+          ],
+          "porque": "El servicio es Java plano: se crea a mano con sus dobles. Y lo que se prueba no se simula."
+        },
+        "4": {
+          "correcta": "TransicionDeEstadoInvalidaException",
+          "distractores": [
+            "IllegalStateException",
+            "ResponseStatusException"
+          ],
+          "porque": "Pasar de `CANCELADO` a `CONFIRMADO` es una transición inválida y el dominio lo dice con una excepción propia, con nombre de negocio. Ni una genérica ni una de HTTP."
+        }
+      },
+      "explicacion": "Un test de caso de uso son dobles a mano y un `new`: la `PasarelaFalsa` cuenta los cobros y el repositorio en memoria guarda de verdad. Se verifica el resultado (excepción de dominio y cero cobros), no una lista de interacciones. Si un test necesita 40 líneas de `when(...).thenReturn(...)`, el problema es el diseño.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e48",
+      "tipo": "vf",
+      "concepto": "d1-testing-dobles",
+      "dificultad": 2,
+      "afirmacion": "En el `@WebMvcTest` de `PedidoController` es razonable simular `CrearPedidoUseCase` con Mockito, aunque el caso de uso se pruebe sin él.",
+      "respuesta": true,
+      "explicacion": "En el test del adaptador web solo interesa la traducción HTTP: que el JSON llegue como comando y que la respuesta sea `201` o `400`. El caso de uso ya está probado con su repositorio en memoria, así que aquí se sustituye el puerto de entrada. Mockito no está prohibido: se usa donde aporta."
+    },
+    {
+      "id": "d1-e49",
+      "tipo": "multi",
+      "concepto": "d1-evolucionar-puertos",
+      "dificultad": 3,
+      "pregunta": "Hoy el cliente manda el precio en la petición. Se decide que `CrearPedido` lo consulte al catálogo de productos y se lo pase a `pedido.anadirLinea(...)` como hasta ahora. ¿Cuáles de estas piezas hay que crear o modificar?",
+      "opciones": [
+        {
+          "texto": "Un puerto de salida nuevo, `CatalogoProductos`",
+          "correcta": true,
+          "porque": "La aplicación necesita algo de fuera: lo define ella, en lenguaje de negocio."
+        },
+        {
+          "texto": "`Pedido`",
+          "porque": "`anadirLinea(productoId, cantidad, precio)` sigue igual: al dominio le da lo mismo de dónde salga el precio."
+        },
+        {
+          "texto": "`CrearPedidoService`",
+          "correcta": true,
+          "porque": "Es el caso de uso que necesita el precio: recibe el puerto nuevo y lo consulta para cada línea."
+        },
+        {
+          "texto": "`PedidoRepository`",
+          "porque": "Guardar y buscar pedidos no cambia; el catálogo es otra conversación, con otro puerto."
+        },
+        {
+          "texto": "`CrearPedidoCommand` y el DTO `CrearPedidoRequest`",
+          "correcta": true,
+          "porque": "El precio deja de viajar en la petición: sale del comando y del DTO."
+        },
+        {
+          "texto": "`InMemoryPedidoRepositoryAdapter`",
+          "porque": "Implementa un puerto que no se ha tocado."
+        },
+        {
+          "texto": "`BeanConfiguration`",
+          "correcta": true,
+          "porque": "Hay que crear el adaptador del catálogo y pasárselo al servicio."
+        }
+      ],
+      "explicacion": "Un puerto nuevo, un adaptador nuevo y un cambio solo en el caso de uso que lo necesita, más el cableado y el contrato de entrada. `Pedido` no cambia: OCP a escala de arquitectura. Cuando el adaptador en memoria del catálogo se sustituya por uno HTTP, ni el caso de uso ni sus tests se enterarán."
+    },
+    {
+      "id": "d1-e50",
+      "tipo": "huecos",
+      "concepto": "d1-evolucionar-puertos",
+      "dificultad": 2,
+      "enunciado": "Hay que avisar al cliente cuando se confirma su pedido; de momento, por email. Completa el puerto.",
+      "codigo": "package com.curso.pedidos.{{1}};\n\npublic interface {{2}} {\n    void {{3}}(PedidoId pedidoId, ClienteId clienteId);\n}\n\n// Un adaptador de infrastructure lo implementará con JavaMailSender.",
+      "huecos": {
+        "1": {
+          "correcta": "application.port.out",
+          "distractores": [
+            "infrastructure.adapter.out",
+            "application.port.in",
+            "domain.model"
+          ],
+          "porque": "Es algo que la aplicación necesita de fuera: un puerto de salida, definido por ella."
+        },
+        "2": {
+          "correcta": "NotificadorPedidos",
+          "distractores": [
+            "EmailSender",
+            "SmtpClient"
+          ],
+          "porque": "El puerto se nombra desde el negocio. ¿Y si mañana es un SMS o una notificación push?"
+        },
+        "3": {
+          "correcta": "pedidoConfirmado",
+          "distractores": [
+            "sendHtmlEmail",
+            "postSmtpMessage"
+          ],
+          "porque": "El método dice qué ha pasado en el negocio, no con qué tecnología se cuenta."
+        }
+      },
+      "explicacion": "Un puerto de salida vive en `application.port.out` y habla el idioma del negocio: `NotificadorPedidos.pedidoConfirmado(...)`. Que hoy sea un email es un detalle del adaptador. Si mañana se avisa por SMS, se escribe otro adaptador y ni el puerto ni `ConfirmarPedidoService` cambian."
+    },
+    {
+      "id": "d1-e51",
+      "tipo": "test",
+      "concepto": "d1-evolucionar-puertos",
+      "dificultad": 3,
+      "pregunta": "`ConfirmarPedidoService` debe confirmar el pedido, guardarlo y avisar al cliente con `NotificadorPedidos`. Sin eventos ni outbox todavía, ¿en qué orden y por qué?",
+      "opciones": [
+        {
+          "texto": "`confirmar()`, `guardar` y por último notificar: solo se avisa de algo que ya consta",
+          "correcta": true,
+          "porque": "Si `confirmar()` lanza no se sigue, y si el guardado falla no se ha avisado de un pedido que no quedó confirmado."
+        },
+        {
+          "texto": "Notificar, `confirmar()` y `guardar`: así el cliente recibe el aviso lo antes posible",
+          "porque": "Se avisaría incluso de pedidos vacíos, que `confirmar()` va a rechazar justo después."
+        },
+        {
+          "texto": "`confirmar()`, notificar y `guardar`: si el email falla, no se llega a guardar nada",
+          "porque": "Si luego falla el guardado, el cliente ya tiene un email de un pedido que no consta como confirmado: es el peor caso."
+        },
+        {
+          "texto": "`guardar`, notificar y `confirmar()`: primero se persiste y después se valida la regla",
+          "porque": "Se guardaría sin confirmar y la regla llegaría tarde: el dominio valida antes de cualquier efecto externo."
+        }
+      ],
+      "explicacion": "Primero la regla (`confirmar()`), luego `guardar` y al final el aviso. Aun así queda un hueco: si el email falla después de guardar, el cliente no se entera, y no queremos tumbar un pedido válido por culpa del SMTP. La solución madura (evento de dominio y Transactional Outbox) llega en los días 4 y 6."
+    },
+    {
+      "id": "d1-e52",
+      "tema": "cuando-compensa-hexagonal",
+      "tipo": "test",
+      "concepto": "d1-cuando-compensa",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿En cuál de estos proyectos compensa más pagar el coste de una arquitectura hexagonal?",
+      "opciones": [
+        {
+          "texto": "Un servicio de pedidos con reglas de negocio, pagos, stock y notificaciones",
+          "correcta": true,
+          "porque": "Muchas reglas y varios sistemas externos: justo donde más rinden el aislamiento y los tests rápidos."
+        },
+        {
+          "texto": "Un back-office que solo da de alta, lista y edita los registros de unas tablas",
+          "porque": "CRUD puro sin reglas: un controller con su repositorio es más honesto; el hexágono sería sobreingeniería."
+        },
+        {
+          "texto": "Un prototipo para validar una idea, que se va a tirar dentro de unas semanas",
+          "porque": "No vivirá lo suficiente para amortizar puertos, adaptadores y mappers."
+        },
+        {
+          "texto": "Un proxy que recibe mensajes, los transforma y los reenvía a otro sistema",
+          "porque": "El valor está en la integración, no en el dominio: casi no hay centro que proteger."
+        }
+      ],
+      "explicacion": "Regla práctica: cuantas más reglas de negocio y más sistemas externos, más compensa. En un CRUD, un prototipo, un script o un proxy es sobreingeniería. Hexagonal no siempre es la respuesta, y cada servicio puede tener la arquitectura que le convenga.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e53",
+      "tipo": "test",
+      "concepto": "d1-cuando-compensa",
+      "dificultad": 3,
+      "pregunta": "Un equipo ha creado los paquetes `port/in`, `port/out` y `adapter`, pero `Pedido` lleva `@Entity` «porque es más rápido» y las reglas siguen en los servicios. ¿Cómo se valora según el criterio del curso?",
+      "opciones": [
+        {
+          "texto": "Es un hexágono a medias: paga los costes del patrón y no obtiene sus beneficios",
+          "correcta": true,
+          "porque": "Más ficheros y el mismo acoplamiento. Anotar puede ser una decisión pragmática tomada a sabiendas, pero entonces la lógica debe vivir en esa entidad, no en los servicios."
+        },
+        {
+          "texto": "Es correcto: la arquitectura la define la estructura de paquetes, y esa ya es la hexagonal",
+          "porque": "La estructura de paquetes no es la arquitectura; la dirección de los `import` sí. Es el «hexágono por carpetas»."
+        },
+        {
+          "texto": "Es inaceptable por el `@Entity`: anotar el dominio no se admite ni como decisión de equipo",
+          "porque": "El curso lo admite como decisión pragmática tomada a sabiendas; lo indefendible aquí es que, además, las reglas sigan en los servicios."
+        },
+        {
+          "texto": "Es un buen punto intermedio: lo que importa es tener puertos, no dónde vivan las reglas",
+          "porque": "Al revés: lo difícil y valioso es el dominio rico; unos puertos alrededor de un modelo anémico no protegen nada."
+        }
+      ],
+      "explicacion": "Anotar el dominio con JPA o con Spring Validation lo «infecta». Puede ser una decisión pragmática si el equipo la toma sabiendo lo que admite, pero entonces la lógica tiene que vivir en esa entidad. `@Entity` en el dominio y reglas dispersas por los servicios es lo peor de los dos mundos: más ficheros y el mismo acoplamiento.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e54",
+      "tipo": "cazar",
+      "concepto": "d1-cuando-compensa",
+      "dificultad": 2,
+      "enunciado": "El equipo acordó que el dominio sería Java puro, pero esta clase es un «hexágono por carpetas». Marca las líneas que rompen ese acuerdo o las invariantes del agregado.",
+      "contexto": "domain/model/Pedido.java",
+      "codigo": "package com.curso.pedidos.domain.model;\n\nimport jakarta.persistence.Entity;\nimport java.util.ArrayList;\nimport java.util.List;\n\n@Entity\npublic class Pedido {\n\n    private final PedidoId id;\n    private EstadoPedido estado;\n    private final List<LineaPedido> lineas = new ArrayList<>();\n\n    // ... constructor privado y factoría crear(...)\n\n    public void setEstado(EstadoPedido estado) { this.estado = estado; }\n\n    public Dinero total() {\n        return lineas.stream()\n                .map(LineaPedido::subtotal)\n                .reduce(Dinero.cero(), Dinero::sumar);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 3,
+          "porque": "`domain` importa `jakarta.persistence`: el dominio depende del ORM y la regla de dependencia queda rota."
+        },
+        {
+          "linea": 7,
+          "porque": "Con `@Entity` el modelo queda condicionado por JPA: constructor vacío, proxies, colecciones `LAZY`."
+        },
+        {
+          "linea": 16,
+          "porque": "Un setter público de estado permite saltarse la máquina de estados: el modelo vuelve a ser anémico. Deben ser `confirmar()`, `cancelar()`…"
+        }
+      ],
+      "explicacion": "La estructura de paquetes no es la arquitectura; la dirección de los `import` sí. Un `Pedido` en `domain.model` que importa JPA y expone `setEstado` es el modelo de capas cambiado de carpeta. `total()` está bien: es comportamiento del agregado.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e55",
+      "tema": "repositorio-de-solo-lectura",
+      "tipo": "test",
+      "concepto": "d1-ocp-lsp-isp",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "Un `Repository<T, ID>` genérico trae `add`, `get`, `update` y `remove`. Los usuarios se mantienen en Active Directory y son de solo lectura, así que `UserRepository` acaba lanzando excepciones en `add`, `update` y `remove`. ¿Cuál es el diagnóstico?",
+      "opciones": [
+        {
+          "texto": "Rompe ISP y, como consecuencia, Liskov: la interfaz obliga a prometer operaciones que la clase no sabe hacer",
+          "correcta": true,
+          "porque": "La raíz es la interfaz gorda (la I). Los `throw` son el síntoma: `UserRepository` ya no puede sustituir al tipo base (la L)."
+        },
+        {
+          "texto": "Solo rompe Liskov: la interfaz está bien y basta con documentar qué métodos lanzan",
+          "porque": "Documentar el `throw` no arregla nada: quien recibe un `Repository` sigue sin saber qué puede llamar. El problema nace en la interfaz."
+        },
+        {
+          "texto": "Rompe abierto/cerrado, porque añadir los usuarios ha obligado a modificar `Repository`",
+          "porque": "`Repository` no se ha tocado. Lo que falla es que una interfaz única obliga a todos a implementarlo todo."
+        },
+        {
+          "texto": "No rompe nada: lanzar `UnsupportedOperationException` es la forma estándar de un repositorio de solo lectura",
+          "porque": "Es un olor, no un estándar: la firma dice que sabe hacer algo que no sabe hacer, y encima hay que testear esas excepciones."
+        }
+      ],
+      "explicacion": "Visto en clase: los fallos de la L suelen venir de incumplir la I. La salida del material es una interfaz por operación (`IAdd`, `IGet`, `IUpdate`, `IRemove`): el repositorio de usuarios implementa solo `IGet` y no tiene nada que lanzar.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e56",
+      "tipo": "test",
+      "concepto": "d1-ocp-lsp-isp",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "Hay que cobrar con Stripe o con PayPal según elija el cliente, y mañana puede llegar un tercer proveedor. ¿Qué diseño respeta abierto/cerrado?",
+      "opciones": [
+        {
+          "texto": "Un puerto `PasarelaDePago` y un adaptador por proveedor (Strategy): un proveedor nuevo es una clase nueva",
+          "correcta": true,
+          "porque": "El dominio define el contrato y cada adaptador lo cumple. Para añadir un proveedor nadie toca lo que ya funciona."
+        },
+        {
+          "texto": "Un `switch` sobre el proveedor dentro del caso de uso, con una rama por cada uno",
+          "porque": "Cada proveedor nuevo obliga a modificar el caso de uso: es justo lo que OCP prohíbe."
+        },
+        {
+          "texto": "Un único adaptador con un `if` por proveedor, para que el caso de uso no se entere",
+          "porque": "El caso de uso queda limpio, pero el adaptador se modifica con cada proveedor y mezcla traducciones distintas."
+        },
+        {
+          "texto": "Una clase base `PasarelaAbstracta` con un método `cobrarConStripe` y otro `cobrarConPaypal`",
+          "porque": "Cada proveedor añade un método a la base, y todos los subtipos heredan métodos que no saben hacer."
+        }
+      ],
+      "explicacion": "Visto en clase con los proveedores de pago: el patrón Strategy es OCP aplicado. Es la misma idea que `PoliticaDeEnvio`: el contrato lo define quien lo necesita, cada implementación es una clase propia y una nueva no obliga a tocar las demás.",
+      "enClase": true
+    },
+    {
+      "id": "d1-e57",
+      "tipo": "test",
+      "concepto": "d1-cuando-compensa",
+      "dificultad": 2,
+      "examen": true,
+      "tema": "cuando-compensa-hexagonal",
+      "pregunta": "Vas a empezar un microservicio nuevo y dudas si montarlo en hexagonal. ¿Qué regla práctica propone el material antes de crear las carpetas?",
+      "opciones": [
+        {
+          "texto": "Escribir tres reglas de negocio del servicio: si no salen, es un CRUD y basta con vertical slice o capas simples",
+          "correcta": true,
+          "porque": "Hexagonal se paga en indirección a cambio de proteger reglas. Si no hay reglas que proteger, solo queda la burocracia."
+        },
+        {
+          "texto": "Crear siempre `domain`, `application` e `infrastructure`, por si el servicio crece",
+          "porque": "Eso es «hexagonal de carpetas»: la estructura sin las reglas. Si el servicio crece, se puede migrar a hexagonal cuando aparezcan."
+        },
+        {
+          "texto": "Contar los adaptadores: con dos o más tecnologías distintas, hexagonal compensa",
+          "porque": "Tener varias tecnologías no basta. Un CRUD con tres bases de datos sigue sin tener un dominio que proteger."
+        },
+        {
+          "texto": "Seguir el arquetipo de la empresa, que garantiza la misma estructura en todos los servicios",
+          "porque": "Un molde obligatorio para todos los servicios es justo el error de base que señala el material."
+        }
+      ],
+      "explicacion": "Visto en clase con el análisis del arquetipo `ms-demo-sb4`: un CRUD de `User` con carpetas hexagonales y el núcleo vacío. Primero las reglas, luego la estructura. Ojo: tener 18 atributos con validaciones no son reglas de negocio. Un servicio puede empezar simple y evolucionar a hexagonal cuando aparezcan reglas que proteger.",
+      "enClase": true
+    }
+  ]
+}

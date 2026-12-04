@@ -1,0 +1,1824 @@
+[
+  {
+    "id": "active-record",
+    "termino": "Active Record",
+    "variantes": [
+      "Active Record"
+    ],
+    "definicion": "Patrón en el que el objeto de dominio sabe guardarse a sí mismo: datos, lógica y SQL en una clase. Choca con el hexágono, porque el dominio dependería de la base de datos.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-repository-vs-dao"
+  },
+  {
+    "id": "adaptador",
+    "termino": "Adaptador",
+    "variantes": [
+      "adaptador",
+      "adaptadores"
+    ],
+    "definicion": "Clase de infraestructura que traduce entre una tecnología (HTTP, JPA, Kafka) y un puerto. Solo mapea datos y errores: si contiene un `if` de negocio, esa regla se ha escapado del dominio.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-puertos-adaptadores",
+    "basico": true
+  },
+  {
+    "id": "adaptador-de-entrada",
+    "termino": "Adaptador de entrada",
+    "variantes": [
+      "adaptador de entrada",
+      "adaptadores de entrada"
+    ],
+    "definicion": "Recibe un estímulo en un protocolo (petición HTTP, mensaje de Kafka, job, CLI), lo traduce a un comando o una consulta, llama al puerto de entrada y traduce la respuesta o el error de vuelta a ese protocolo.",
+    "dia": 3,
+    "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md",
+    "concepto": "d3-adaptador-entrada",
+    "basico": true
+  },
+  {
+    "id": "adaptador-de-salida",
+    "termino": "Adaptador de salida",
+    "variantes": [
+      "adaptador de salida",
+      "adaptadores de salida"
+    ],
+    "definicion": "Clase de `infrastructure.adapter.out` que implementa un puerto de salida con una tecnología concreta (JPA, `RestClient`, SMTP). Traduce el dominio al modelo técnico y los errores técnicos a errores del puerto.",
+    "dia": 4,
+    "fuente": "docs/day-04/01-adaptadores-de-salida.md",
+    "concepto": "d4-adaptador-salida",
+    "basico": true
+  },
+  {
+    "id": "adr",
+    "termino": "ADR",
+    "variantes": [
+      "ADR"
+    ],
+    "definicion": "Architecture Decision Record: documento corto, en el repo, con una decisión de arquitectura, su contexto y sus consecuencias. Se numeran y no se borran: si la decisión cambia, otro ADR sustituye al anterior.",
+    "dia": 8,
+    "fuente": "docs/day-08/04-evaluacion-del-sistema.md",
+    "concepto": "d8-adr"
+  },
+  {
+    "id": "after-commit",
+    "termino": "AFTER_COMMIT",
+    "variantes": [
+      "AFTER_COMMIT"
+    ],
+    "definicion": "Fase de `@TransactionalEventListener`: el listener solo se ejecuta si la transacción hizo commit. Es sencillo, pero si el proceso muere justo después el evento se pierde: vale para efectos prescindibles.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-outbox"
+  },
+  {
+    "id": "agregado",
+    "termino": "Agregado",
+    "variantes": [
+      "agregado",
+      "agregados"
+    ],
+    "definicion": "Grupo de objetos de dominio que se modifica como una unidad, como `Pedido` con sus líneas. Desde fuera solo se habla con la raíz, se guarda y se carga entero, y cada transacción modifica uno solo.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-agregado",
+    "basico": true
+  },
+  {
+    "id": "agregado-raiz",
+    "termino": "Agregado raíz",
+    "variantes": [
+      "agregado raíz",
+      "raíz del agregado"
+    ],
+    "definicion": "Entidad que es la única puerta de entrada a su agregado: `Pedido` para sus `LineaPedido`. Protege las invariantes de todo el grupo y es la única que tiene repositorio.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-agregado",
+    "basico": true
+  },
+  {
+    "id": "applicationeventpublisher",
+    "termino": "ApplicationEventPublisher",
+    "variantes": [
+      "ApplicationEventPublisher"
+    ],
+    "definicion": "Bus de eventos de Spring dentro del mismo proceso. Un adaptador lo usa para implementar `PublicadorDeEventos` dentro de un proceso, como en un monolito modular; no es mensajería entre servicios.",
+    "dia": 4,
+    "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md"
+  },
+  {
+    "id": "archunit",
+    "termino": "ArchUnit",
+    "variantes": [
+      "ArchUnit"
+    ],
+    "definicion": "Librería que escribe las reglas de arquitectura como tests sobre el bytecode: el dominio no depende de frameworks, los adaptadores no se conocen entre sí… Si alguien las rompe, falla el build.",
+    "dia": 4,
+    "fuente": "docs/day-04/06-verificar-la-arquitectura-con-archunit.md",
+    "concepto": "d4-archunit"
+  },
+  {
+    "id": "assertj",
+    "termino": "AssertJ",
+    "variantes": [
+      "AssertJ"
+    ],
+    "definicion": "Librería de aserciones fluidas para JUnit, como `assertThat(total).isEqualTo(...)`. Junto a JUnit 5 forma el kit de los tests de dominio: Java puro, sin Spring ni dobles.",
+    "dia": 5,
+    "fuente": "docs/day-05/02-testing-del-dominio.md",
+    "concepto": "d5-test-dominio"
+  },
+  {
+    "id": "at-least-once",
+    "termino": "At-least-once",
+    "variantes": [
+      "at-least-once"
+    ],
+    "definicion": "Garantía de entrega en la que un mensaje nunca se pierde pero puede llegar más de una vez. Es la de Kafka y la del outbox, y obliga a que el consumidor sea idempotente.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-outbox"
+  },
+  {
+    "id": "bean",
+    "termino": "@Bean",
+    "variantes": [
+      "@Bean"
+    ],
+    "definicion": "Método de una clase `@Configuration` que crea un objeto y lo registra en Spring. Es la forma del curso de cablear: `BeanConfiguration` hace `new` de los servicios de aplicación, que quedan sin anotaciones.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-composition-root"
+  },
+  {
+    "id": "bean-validation",
+    "termino": "Bean Validation",
+    "variantes": [
+      "Bean Validation"
+    ],
+    "definicion": "Estándar de validación declarativa (`@Valid`, `@NotNull`, `@Positive`…). En el curso valida la forma de los DTOs en el borde; las invariantes las protege el dominio en sus constructores.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-forma-vs-significado"
+  },
+  {
+    "id": "bloqueo-optimista",
+    "termino": "Bloqueo optimista",
+    "variantes": [
+      "bloqueo optimista"
+    ],
+    "definicion": "Control de concurrencia que no bloquea filas: se guarda con la versión leída y, si otro la cambió entre medias, el guardado falla. En el curso el dominio transporta la versión como dato opaco y la API responde 409.",
+    "dia": 6,
+    "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+    "concepto": "d6-esquema-y-version"
+  },
+  {
+    "id": "bounded-context",
+    "termino": "Bounded context",
+    "variantes": [
+      "bounded context",
+      "bounded contexts"
+    ],
+    "definicion": "Concepto de DDD: frontera dentro de la cual un modelo y su lenguaje tienen un único significado, como Pedidos, Pagos o Envíos. Lo habitual es un hexágono por contexto.",
+    "dia": 7,
+    "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md",
+    "concepto": "d7-hibridos"
+  },
+  {
+    "id": "branch-by-abstraction",
+    "termino": "Branch by Abstraction",
+    "variantes": [
+      "branch by abstraction"
+    ],
+    "definicion": "Técnica para cambiar una pieza sin ramas largas: se pone una abstracción delante, todos la usan, se escribe la implementación nueva detrás y se conmuta con un flag. Esa abstracción es un puerto.",
+    "dia": 8,
+    "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+    "concepto": "d8-strangler-branch"
+  },
+  {
+    "id": "caso-de-uso",
+    "termino": "Caso de uso",
+    "variantes": [
+      "caso de uso",
+      "casos de uso"
+    ],
+    "definicion": "Operación de negocio que ofrece la aplicación: crear, confirmar, cancelar. Se expone como puerto de entrada y la implementa un servicio de aplicación que orquesta sin decidir reglas.",
+    "dia": 2,
+    "fuente": "docs/day-02/05-servicios-de-aplicacion.md",
+    "concepto": "d2-servicio-aplicacion",
+    "basico": true
+  },
+  {
+    "id": "clave-de-idempotencia",
+    "termino": "Clave de idempotencia",
+    "variantes": [
+      "clave de idempotencia",
+      "Idempotency-Key"
+    ],
+    "definicion": "Identificador único de una intención de cobro que acompaña a cada intento, por ejemplo en la cabecera `Idempotency-Key`. Si se reintenta con la misma clave, la pasarela reconoce la petición y no cobra dos veces.",
+    "dia": 6,
+    "fuente": "docs/day-06/05-caso-real-completo-pago-de-pedido.md",
+    "concepto": "d6-pago-idempotencia"
+  },
+  {
+    "id": "clean-architecture",
+    "termino": "Clean Architecture",
+    "variantes": [
+      "Clean Architecture",
+      "Clean"
+    ],
+    "definicion": "Arquitectura de Robert C. Martin que dibuja el sistema en círculos con una regla: las dependencias apuntan hacia dentro. Es de la familia de hexagonal y añade vocabulario como Interactor o Presenter.",
+    "dia": 7,
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "concepto": "d7-clean-regla-circulos"
+  },
+  {
+    "id": "clock",
+    "termino": "Clock",
+    "variantes": [
+      "Clock"
+    ],
+    "definicion": "Clase del JDK (`java.time.Clock`) para obtener la hora. Se inyecta por constructor en lugar de llamar a `Instant.now()`, y en los tests se pasa `Clock.fixed(...)`, que actúa como stub.",
+    "dia": 5,
+    "fuente": "docs/day-05/03-testing-de-casos-de-uso.md",
+    "concepto": "d5-datos-de-test"
+  },
+  {
+    "id": "comando",
+    "termino": "Comando",
+    "variantes": [
+      "comando",
+      "comandos",
+      "command",
+      "Command"
+    ],
+    "definicion": "`record` que lleva al puerto de entrada la intención del actor, como `ConfirmarPedidoCommand`. Usa value objects y valida la forma al construirse; las reglas de negocio siguen en el dominio.",
+    "dia": 2,
+    "fuente": "docs/day-02/03-definicion-de-puertos.md",
+    "concepto": "d2-comandos-granularidad",
+    "basico": true
+  },
+  {
+    "id": "compensacion",
+    "termino": "Compensación",
+    "variantes": [
+      "compensación",
+      "compensaciones"
+    ],
+    "definicion": "Operación de negocio que deshace semánticamente un paso ya confirmado, como reembolsar un cobro. No es un rollback: el cobro existió y el cliente ve los dos movimientos.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-idempotencia-y-sagas"
+  },
+  {
+    "id": "component",
+    "termino": "@Component",
+    "variantes": [
+      "@Component"
+    ],
+    "definicion": "Estereotipo genérico de Spring para que el escaneo registre la clase como bean. En el curso lo llevan adaptadores como `PedidoPersistenceAdapter`; el dominio, nunca.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-composition-root"
+  },
+  {
+    "id": "composition-root",
+    "termino": "Composition root",
+    "variantes": [
+      "composition root"
+    ],
+    "definicion": "Único sitio que conoce todas las implementaciones concretas y las conecta. En el curso es `infrastructure.config`, con `BeanConfiguration`. Conoce a todos, nadie la conoce a ella y no contiene lógica.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-composition-root"
+  },
+  {
+    "id": "consistencia-eventual",
+    "termino": "Consistencia eventual",
+    "variantes": [
+      "consistencia eventual"
+    ],
+    "definicion": "El sistema queda inconsistente a propósito durante un rato (pedido confirmado, stock aún sin reservar), pero siempre acaba siendo consistente y se conocen sus estados intermedios.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-idempotencia-y-sagas"
+  },
+  {
+    "id": "costura",
+    "termino": "Costura (seam)",
+    "variantes": [
+      "costura",
+      "costuras"
+    ],
+    "definicion": "Punto por el que se cambia un comportamiento sin editar el código que lo usa (seam, en términos de Feathers). En el hexágono los puertos son las costuras de test; en un legacy, inyectar un `Clock` crea una.",
+    "dia": 5,
+    "fuente": "docs/day-05/00-README.md",
+    "concepto": "d5-doble-en-el-puerto"
+  },
+  {
+    "id": "cqrs",
+    "termino": "CQRS",
+    "variantes": [
+      "CQRS",
+      "CQRS ligero"
+    ],
+    "definicion": "Separar el modelo que escribe del que lee. El curso usa la versión ligera: una sola BD, las escrituras pasan por el agregado y las lecturas van con SQL directo a vistas planas.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-cqrs-ligero"
+  },
+  {
+    "id": "dao",
+    "termino": "DAO",
+    "variantes": [
+      "DAO"
+    ],
+    "definicion": "Data Access Object: acceso técnico a una tabla o entidad persistente, con CRUD y consultas. En hexagonal vive dentro del adaptador; `PedidoJpaRepository` se comporta como un DAO.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-repository-vs-dao"
+  },
+  {
+    "id": "datajpatest",
+    "termino": "@DataJpaTest",
+    "variantes": [
+      "@DataJpaTest"
+    ],
+    "definicion": "Slice de Spring Boot Test que arranca solo JPA (entidades, repositorios Spring Data, `DataSource`, Flyway) y hace rollback tras cada test. Prueba el adaptador de persistencia, mejor contra PostgreSQL con Testcontainers.",
+    "dia": 5,
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "concepto": "d5-test-adaptador-out"
+  },
+  {
+    "id": "ddd",
+    "termino": "DDD",
+    "variantes": [
+      "DDD",
+      "Domain-Driven Design"
+    ],
+    "definicion": "Domain-Driven Design (Eric Evans, 2003): diseño centrado en el modelo de negocio, con entidades, value objects, agregados y lenguaje ubicuo. DDD dice qué va en el centro; hexagonal, cómo protegerlo.",
+    "dia": 1,
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "concepto": "d1-patrones-historia",
+    "basico": true
+  },
+  {
+    "id": "dlt",
+    "termino": "Dead Letter Topic (DLT)",
+    "variantes": [
+      "DLT",
+      "Dead Letter Topic"
+    ],
+    "definicion": "Topic de Kafka donde se aparta un mensaje que no se ha podido procesar, para no bloquear la cola ni perderlo. El `DefaultErrorHandler` manda ahí los errores de negocio sin reintentar y los técnicos tras agotar reintentos.",
+    "dia": 3,
+    "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+    "concepto": "d3-errores-por-protocolo"
+  },
+  {
+    "id": "dip",
+    "termino": "DIP",
+    "variantes": [
+      "DIP",
+      "inversión de dependencias"
+    ],
+    "definicion": "Principio de inversión de dependencias: negocio y tecnología dependen de una abstracción que define y posee el negocio. El hexágono es DIP aplicado a toda la arquitectura: esa abstracción es el puerto.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "concepto": "d1-dip",
+    "basico": true
+  },
+  {
+    "id": "dirty-checking",
+    "termino": "Dirty checking",
+    "variantes": [
+      "dirty checking"
+    ],
+    "definicion": "Mecanismo de JPA que detecta los cambios de una entidad gestionada y los escribe al hacer commit, sin llamar a `save`. Con modelos separados no ve el dominio: el `guardar` explícito es obligatorio.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-repository-vs-dao"
+  },
+  {
+    "id": "doble-de-test",
+    "termino": "Doble de test",
+    "variantes": [
+      "doble de test",
+      "dobles de test",
+      "dobles"
+    ],
+    "definicion": "Término paraguas de Meszaros para cualquier objeto que sustituye a uno real en un test. En hexagonal es otra implementación de un puerto de salida que el test pasa por constructor.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-doble-en-el-puerto"
+  },
+  {
+    "id": "driven",
+    "termino": "Driven",
+    "variantes": [
+      "driven"
+    ],
+    "definicion": "Lado derecho del hexágono: la aplicación conduce a un sistema externo (BD, pasarela, SMTP). Define el puerto de salida y el adaptador driven lo **implementa**.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-driving-driven",
+    "basico": true
+  },
+  {
+    "id": "driving",
+    "termino": "Driving",
+    "variantes": [
+      "driving"
+    ],
+    "definicion": "Lado izquierdo del hexágono: un actor externo (usuario, test, job) conduce la aplicación. La aplicación implementa el puerto de entrada y el adaptador driving lo **usa**.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-driving-driven",
+    "basico": true
+  },
+  {
+    "id": "dto",
+    "termino": "DTO",
+    "variantes": [
+      "DTO",
+      "DTOs"
+    ],
+    "definicion": "Data Transfer Object: estructura plana que define el contrato de un adaptador, como `CrearPedidoRequest` o `PedidoResponse`. Vive en el adaptador, valida la forma y nunca cruza el puerto.",
+    "dia": 3,
+    "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+    "concepto": "d3-no-exponer-dominio",
+    "basico": true
+  },
+  {
+    "id": "dummy",
+    "termino": "Dummy",
+    "variantes": [
+      "dummy"
+    ],
+    "definicion": "Doble que solo rellena un parámetro y nunca se usa en ese camino, como un `NotificadorPedidos` en un test que no notifica. Puede lanzar un error si alguien lo invoca.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-dobles-meszaros"
+  },
+  {
+    "id": "e2e",
+    "termino": "E2E",
+    "variantes": [
+      "E2E",
+      "end-to-end"
+    ],
+    "definicion": "Test end-to-end: levanta la aplicación completa con PostgreSQL real y la llama por HTTP. Comprueba que cableado, transacciones y configuración encajan; basta un camino feliz por caso de uso.",
+    "dia": 5,
+    "fuente": "docs/day-05/05-validacion-completa.md",
+    "concepto": "d5-e2e"
+  },
+  {
+    "id": "entidad",
+    "termino": "Entidad",
+    "variantes": [
+      "entidad",
+      "entidades"
+    ],
+    "definicion": "Objeto de dominio con identidad: dos `Pedido` con el mismo `PedidoId` son el mismo aunque cambie su estado. Se compara por id y cambia con métodos de negocio, no con setters. No es la entidad JPA.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-entidad-value-object",
+    "basico": true
+  },
+  {
+    "id": "entity",
+    "termino": "@Entity (entidad JPA)",
+    "variantes": [
+      "@Entity",
+      "entidad JPA",
+      "entidades JPA"
+    ],
+    "definicion": "Anotación JPA que mapea una clase a una tabla. En el curso solo la lleva `PedidoJpaEntity`, en el adaptador de persistencia: exige constructor vacío y campos mutables, y por eso el dominio no la usa.",
+    "dia": 4,
+    "fuente": "docs/day-04/02-adaptador-de-persistencia-jpa.md",
+    "concepto": "d4-dos-modelos"
+  },
+  {
+    "id": "escritura-dual",
+    "termino": "Escritura dual",
+    "variantes": [
+      "escritura dual"
+    ],
+    "definicion": "Escribir en dos sistemas que no comparten transacción, como la BD y Kafka. Si uno va bien y el otro falla, quedan inconsistentes: un pedido confirmado sin evento, o un evento de algo que no pasó.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-eventos-de-dominio"
+  },
+  {
+    "id": "evento-de-dominio",
+    "termino": "Evento de dominio",
+    "variantes": [
+      "evento de dominio",
+      "eventos de dominio"
+    ],
+    "definicion": "Hecho de negocio ya ocurrido, nombrado en pasado (`PedidoConfirmado`) y modelado como `record` inmutable. El agregado lo registra; el servicio de aplicación lo publica por el puerto `PublicadorDeEventos`.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-eventos-de-dominio",
+    "basico": true
+  },
+  {
+    "id": "fake",
+    "termino": "Fake",
+    "variantes": [
+      "fake",
+      "fakes"
+    ],
+    "definicion": "Implementación funcional pero simplificada, no apta para producción, como `InMemoryPedidoRepository` con un `HashMap`. Es el doble preferido para puertos con estado y se valida con un test de contrato.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-dobles-meszaros"
+  },
+  {
+    "id": "fitness-function",
+    "termino": "Fitness function",
+    "variantes": [
+      "fitness function",
+      "fitness functions"
+    ],
+    "definicion": "Regla de arquitectura convertida en test automático que corre en el pipeline, como `ArquitecturaHexagonalTest` con ArchUnit. Demuestra cada día que la arquitectura se sigue cumpliendo.",
+    "dia": 8,
+    "fuente": "docs/day-08/04-evaluacion-del-sistema.md",
+    "concepto": "d8-fitness-functions"
+  },
+  {
+    "id": "flyway",
+    "termino": "Flyway",
+    "variantes": [
+      "Flyway"
+    ],
+    "definicion": "Herramienta de migraciones: aplica scripts SQL versionados para evolucionar el esquema. Es infraestructura pura, vive junto al adaptador de persistencia y un script ya aplicado no se edita.",
+    "dia": 6,
+    "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+    "concepto": "d6-esquema-y-version"
+  },
+  {
+    "id": "freezingarchrule",
+    "termino": "FreezingArchRule",
+    "variantes": [
+      "FreezingArchRule"
+    ],
+    "definicion": "Envoltorio de ArchUnit que congela las violaciones que ya existen de una regla y solo falla con las nuevas. Útil al migrar un legacy: la deuda solo puede bajar.",
+    "dia": 8,
+    "fuente": "docs/day-08/04-evaluacion-del-sistema.md",
+    "concepto": "d8-fitness-functions"
+  },
+  {
+    "id": "gateway",
+    "termino": "Gateway",
+    "variantes": [
+      "gateway"
+    ],
+    "definicion": "Nombre que da Clean a la interfaz de acceso a datos que define el círculo de casos de uso y que implementa un adaptador. Equivale al puerto de salida de hexagonal, como `PedidoRepository`.",
+    "dia": 7,
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "concepto": "d7-diferencias-reales"
+  },
+  {
+    "id": "golden-master",
+    "termino": "Golden master",
+    "variantes": [
+      "golden master",
+      "golden masters"
+    ],
+    "definicion": "Variante del test de caracterización: guarda en un fichero la respuesta normalizada del API la primera vez y después compara con ella. Es la red de seguridad antes de refactorizar un legacy.",
+    "dia": 8,
+    "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+    "concepto": "d8-golden-master"
+  },
+  {
+    "id": "guard",
+    "termino": "Guard",
+    "variantes": [
+      "Guard"
+    ],
+    "definicion": "Patrón en el que un método de negocio valida primero y, si una regla falla, lanza una excepción de dominio sin haber cambiado nada. Es el enfoque que usa el curso.",
+    "dia": 1,
+    "fuente": "docs/day-01/05-primer-ejemplo-completo.md",
+    "concepto": "d1-factoria-guard"
+  },
+  {
+    "id": "h2",
+    "termino": "H2",
+    "variantes": [
+      "H2"
+    ],
+    "definicion": "Base de datos en memoria. El día 4 la usa en modo PostgreSQL en los primeros tests JPA; desde el día 5 el material prefiere PostgreSQL con Testcontainers: tipos, migraciones y bloqueos no se comportan igual.",
+    "dia": 5,
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "concepto": "d5-test-adaptador-out"
+  },
+  {
+    "id": "hexagono-a-medias",
+    "termino": "Hexágono a medias",
+    "variantes": [
+      "hexágono a medias"
+    ],
+    "definicion": "Antipatrón: pagar puertos, adaptadores y mappers pero dejar `@Entity` en el dominio y las reglas en los servicios. Suma los costes de la arquitectura sin recibir su beneficio.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-cuando-compensa"
+  },
+  {
+    "id": "hexagono-por-carpetas",
+    "termino": "Hexágono por carpetas",
+    "variantes": [
+      "hexágono por carpetas"
+    ],
+    "definicion": "Antipatrón: crear `port/in`, `port/out` y `adapter` pero dejar que `domain` importe JPA o Spring. Los paquetes no son la arquitectura; la dirección de los `import` sí.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-puertos-adaptadores"
+  },
+  {
+    "id": "idempotencia",
+    "termino": "Idempotencia",
+    "variantes": [
+      "idempotencia",
+      "idempotente",
+      "idempotentes"
+    ],
+    "definicion": "Propiedad de una operación que, repetida, tiene el mismo efecto que hecha una vez. La necesitan los consumidores de mensajes at-least-once y cualquier operación que se reintente, como un cobro.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-idempotencia-y-sagas"
+  },
+  {
+    "id": "boundary",
+    "termino": "Input y Output Boundary",
+    "variantes": [
+      "Input Boundary",
+      "Output Boundary",
+      "boundary",
+      "boundaries"
+    ],
+    "definicion": "Interfaces de Clean. El Input Boundary es la interfaz del caso de uso, el puerto de entrada. El Output Boundary lo define el caso de uso y lo implementa el Presenter para sacar el resultado hacia la vista.",
+    "dia": 7,
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "concepto": "d7-boundaries-presenter"
+  },
+  {
+    "id": "interactor",
+    "termino": "Interactor",
+    "variantes": [
+      "Interactor"
+    ],
+    "definicion": "En Clean Architecture, la clase que implementa el caso de uso y orquesta entidades y gateways. En hexagonal corresponde al servicio de aplicación, como `ConfirmarPedidoService`.",
+    "dia": 7,
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "concepto": "d7-boundaries-presenter"
+  },
+  {
+    "id": "invariante",
+    "termino": "Invariante",
+    "variantes": [
+      "invariante",
+      "invariantes"
+    ],
+    "definicion": "Regla de negocio que debe cumplirse siempre, como «la cantidad es mayor que cero». La protege el propio dominio en constructores y métodos: quien intenta romperla recibe una excepción de dominio.",
+    "dia": 2,
+    "fuente": "docs/day-02/02-testing-del-modelo-de-dominio.md",
+    "concepto": "d2-test-dominio",
+    "basico": true
+  },
+  {
+    "id": "isp",
+    "termino": "ISP",
+    "variantes": [
+      "ISP",
+      "segregación de interfaces"
+    ],
+    "definicion": "Principio de segregación de interfaces: nadie debe depender de métodos que no usa. Por eso, puertos finos y un puerto de entrada por caso de uso, no un servicio con ocho operaciones.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "concepto": "d1-ocp-lsp-isp",
+    "basico": true
+  },
+  {
+    "id": "jacoco",
+    "termino": "JaCoCo",
+    "variantes": [
+      "JaCoCo"
+    ],
+    "definicion": "Herramienta de cobertura de código: dice qué líneas ejecutaron los tests, no si habrían fallado de estar mal. Sirve para encontrar zonas sin probar, no para medir la calidad de los tests.",
+    "dia": 5,
+    "fuente": "docs/day-05/05-validacion-completa.md",
+    "concepto": "d5-cobertura-mutacion"
+  },
+  {
+    "id": "jdbcclient",
+    "termino": "JdbcClient",
+    "variantes": [
+      "JdbcClient"
+    ],
+    "definicion": "API fluida de Spring para lanzar SQL con JDBC, sin JPA. En el curso aparece en adaptadores de lectura que rellenan vistas planas y como alternativa al adaptador JPA.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-cqrs-ligero"
+  },
+  {
+    "id": "jparepository",
+    "termino": "JpaRepository",
+    "variantes": [
+      "JpaRepository"
+    ],
+    "definicion": "Interfaz de Spring Data JPA con CRUD y consultas sobre una entidad JPA. `PedidoJpaRepository` la extiende dentro del adaptador; si la extendiera el puerto, la aplicación dependería de JPA.",
+    "dia": 4,
+    "fuente": "docs/day-04/02-adaptador-de-persistencia-jpa.md",
+    "concepto": "d4-adaptador-jpa"
+  },
+  {
+    "id": "jpms",
+    "termino": "JPMS",
+    "variantes": [
+      "JPMS"
+    ],
+    "definicion": "Java Platform Module System (`module-info.java`): decide qué paquetes exporta cada módulo. Da encapsulación fuerte, pero choca con la reflexión de Spring e Hibernate; con Spring rara vez compensa.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-modulos-maven"
+  },
+  {
+    "id": "kafka",
+    "termino": "Kafka",
+    "variantes": [
+      "Kafka"
+    ],
+    "definicion": "Broker de mensajería por topics. En hexagonal es infraestructura: un listener es un adaptador de entrada y un publicador, uno de salida. Su entrega es at-least-once: un mensaje puede llegar dos veces.",
+    "dia": 3,
+    "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+    "concepto": "d3-muchas-puertas",
+    "basico": true
+  },
+  {
+    "id": "kafkalistener",
+    "termino": "@KafkaListener",
+    "variantes": [
+      "@KafkaListener"
+    ],
+    "definicion": "Anotación de Spring Kafka que convierte un método en consumidor de un topic. Va siempre en un adaptador de entrada que traduce el mensaje a un comando, nunca en `application`.",
+    "dia": 3,
+    "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+    "concepto": "d3-muchas-puertas"
+  },
+  {
+    "id": "kafkatemplate",
+    "termino": "KafkaTemplate",
+    "variantes": [
+      "KafkaTemplate"
+    ],
+    "definicion": "Cliente de Spring Kafka para enviar mensajes a un topic. Solo lo usa el adaptador de salida que implementa `PublicadorDeEventos`; el caso de uso nunca lo ve.",
+    "dia": 4,
+    "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md",
+    "concepto": "d4-mensaje-integracion"
+  },
+  {
+    "id": "lazy-loading",
+    "termino": "Lazy loading",
+    "variantes": [
+      "lazy loading",
+      "LAZY",
+      "carga perezosa"
+    ],
+    "definicion": "Carga diferida de JPA: una relación se lee de la BD al recorrerla, y solo mientras la sesión sigue abierta. Choca con el hexágono: el adaptador debe cargar el agregado completo.",
+    "dia": 6,
+    "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+    "concepto": "d6-agregado-entero"
+  },
+  {
+    "id": "lenguaje-ubicuo",
+    "termino": "Lenguaje ubicuo",
+    "variantes": [
+      "lenguaje ubicuo"
+    ],
+    "definicion": "Concepto de DDD: el código usa las mismas palabras que el negocio (`confirmar()`, no `setEstado(2)`). Cada bounded context tiene el suyo y los adaptadores traducen en la frontera.",
+    "dia": 1,
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md",
+    "concepto": "d1-patrones-historia",
+    "basico": true
+  },
+  {
+    "id": "ley-de-demeter",
+    "termino": "Ley de Demeter",
+    "variantes": [
+      "ley de Demeter",
+      "Demeter"
+    ],
+    "definicion": "«No hables con extraños»: no navegues la estructura interna de otro objeto, como `getCliente().getDireccion()…`. Pide el resultado a quien tiene los datos: `pedido.total()`.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "concepto": "d1-acoplamiento-cohesion"
+  },
+  {
+    "id": "lsp",
+    "termino": "LSP",
+    "variantes": [
+      "LSP",
+      "Liskov"
+    ],
+    "definicion": "Principio de sustitución de Liskov: un subtipo debe poder sustituir a su tipo base sin romper a quien lo usa. En el hexágono, el fake y el adaptador real deben comportarse igual ante el caso de uso.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "concepto": "d1-ocp-lsp-isp",
+    "basico": true
+  },
+  {
+    "id": "mapper",
+    "termino": "Mapper",
+    "variantes": [
+      "mapper",
+      "mappers"
+    ],
+    "definicion": "Clase del adaptador que traduce entre el dominio y un modelo técnico (DTO, entidad JPA) en los dos sentidos. Solo copia y formatea: si calcula o decide, está haciendo un trabajo que es del dominio.",
+    "dia": 3,
+    "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+    "concepto": "d3-mapeo",
+    "basico": true
+  },
+  {
+    "id": "mapstruct",
+    "termino": "MapStruct",
+    "variantes": [
+      "MapStruct"
+    ],
+    "definicion": "Librería que genera la implementación de un mapper en tiempo de compilación a partir de una interfaz, sin reflexión. Compensa con muchos DTOs grandes y planos; con pocos tipos, el curso mapea a mano.",
+    "dia": 3,
+    "fuente": "docs/day-03/03-mapeo-y-dtos.md",
+    "concepto": "d3-mapeo"
+  },
+  {
+    "id": "mensaje-de-integracion",
+    "termino": "Mensaje de integración",
+    "variantes": [
+      "mensaje de integración",
+      "evento de integración",
+      "eventos de integración"
+    ],
+    "definicion": "Versión pública y versionada de un evento que viaja por un broker hacia otros equipos. La construye el adaptador de mensajería a partir del evento de dominio, que es interno y puede cambiar.",
+    "dia": 4,
+    "fuente": "docs/day-04/04-adaptadores-notificacion-y-mensajeria.md",
+    "concepto": "d4-mensaje-integracion"
+  },
+  {
+    "id": "mock",
+    "termino": "Mock",
+    "variantes": [
+      "mock",
+      "mocks"
+    ],
+    "definicion": "Doble programado con expectativas que verifica la interacción, como `verify(pasarela).cobrar(id, importe)` con Mockito. Se reserva para efectos como cobrar o notificar; nunca para el dominio.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-dobles-meszaros"
+  },
+  {
+    "id": "mockito",
+    "termino": "Mockito",
+    "variantes": [
+      "Mockito"
+    ],
+    "definicion": "Librería que crea dobles en tiempo de ejecución (`mock`, `when`, `verify`). En el curso se reserva para verificar efectos y simular fallos en puertos; nunca para el dominio ni para tipos que no son tuyos.",
+    "dia": 5,
+    "fuente": "docs/day-05/03-testing-de-casos-de-uso.md",
+    "concepto": "d5-test-caso-de-uso"
+  },
+  {
+    "id": "mockmvc",
+    "termino": "MockMvc",
+    "variantes": [
+      "MockMvc"
+    ],
+    "definicion": "Herramienta de Spring Test que lanza peticiones HTTP simuladas contra los controladores sin arrancar un servidor. Con `@WebMvcTest` comprueba rutas, JSON, validación y códigos de respuesta.",
+    "dia": 5,
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "concepto": "d5-test-adaptador-in"
+  },
+  {
+    "id": "modelo-anemico",
+    "termino": "Modelo anémico",
+    "variantes": [
+      "modelo anémico",
+      "anémico",
+      "anémica"
+    ],
+    "definicion": "Antipatrón: clases con nombre de negocio que solo tienen getters y setters, con toda la lógica en los servicios. Cualquiera puede hacer `setEstado(...)` y saltarse las reglas.",
+    "dia": 1,
+    "fuente": "docs/day-01/03-el-problema-de-la-arquitectura-en-capas.md",
+    "concepto": "d1-dominio-rico",
+    "basico": true
+  },
+  {
+    "id": "modelo-de-lectura",
+    "termino": "Modelo de lectura",
+    "variantes": [
+      "modelo de lectura",
+      "vista de lectura"
+    ],
+    "definicion": "Objeto plano que devuelve una consulta, como `PedidoDetalle` o `PedidoResumenView`, en lugar del agregado. Nadie fuera del hexágono puede invocar métodos de negocio por accidente.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-cqrs-ligero"
+  },
+  {
+    "id": "modelo-rico",
+    "termino": "Modelo rico",
+    "variantes": [
+      "modelo rico",
+      "dominio rico"
+    ],
+    "definicion": "Dominio en el que las reglas viven con los datos: `Pedido` solo cambia con verbos de negocio como `confirmar()`, que validan antes de tocar el estado. No hay setters ni otra puerta.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-modelo-rico",
+    "basico": true
+  },
+  {
+    "id": "monolito-distribuido",
+    "termino": "Monolito distribuido",
+    "variantes": [
+      "monolito distribuido"
+    ],
+    "definicion": "Antipatrón: servicios desplegados por separado pero tan acoplados que cambian juntos, por ejemplo porque comparten un `pedidos-domain.jar`. Paga los costes de los microservicios sin su independencia.",
+    "dia": 7,
+    "fuente": "docs/day-07/05-aplicacion-en-arquitecturas-modernas.md",
+    "concepto": "d7-sistema-vs-aplicacion"
+  },
+  {
+    "id": "monolito-modular",
+    "termino": "Monolito modular",
+    "variantes": [
+      "monolito modular"
+    ],
+    "definicion": "Un solo desplegable dividido en módulos por contexto de negocio, cada uno con su hexágono. Los módulos se integran por eventos y respetan sus fronteras como si fueran servicios.",
+    "dia": 7,
+    "fuente": "docs/day-07/05-aplicacion-en-arquitecturas-modernas.md",
+    "concepto": "d7-sistema-vs-aplicacion"
+  },
+  {
+    "id": "mutation-testing",
+    "termino": "Mutation testing (PIT)",
+    "variantes": [
+      "mutation testing",
+      "PIT",
+      "mutante",
+      "mutantes"
+    ],
+    "definicion": "Técnica que introduce pequeños cambios (mutantes) en el código de producción, como `>=` por `>`, y mira si algún test falla. Un mutante que sobrevive señala un test que falta. PIT lo hace en Java.",
+    "dia": 5,
+    "fuente": "docs/day-05/02-testing-del-dominio.md",
+    "concepto": "d5-cobertura-mutacion"
+  },
+  {
+    "id": "n-mas-1",
+    "termino": "N+1",
+    "variantes": [
+      "N+1"
+    ],
+    "definicion": "Problema de rendimiento: una consulta para la lista y otra más por cada elemento al recorrer sus relaciones. Aparece con lazy loading o al cargar agregados completos para un simple listado.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-cqrs-ligero"
+  },
+  {
+    "id": "object-mother",
+    "termino": "Object Mother",
+    "variantes": [
+      "Object Mother",
+      "Mother"
+    ],
+    "definicion": "Clase de test con factorías de nombre de negocio que devuelven objetos típicos, como `PedidoMother.confirmado()`. Quita ruido a la preparación del test; si crece sin control, toca usar el builder.",
+    "dia": 5,
+    "fuente": "docs/day-05/02-testing-del-dominio.md",
+    "concepto": "d5-datos-de-test"
+  },
+  {
+    "id": "ocp",
+    "termino": "OCP",
+    "variantes": [
+      "OCP",
+      "open/closed",
+      "abierto/cerrado"
+    ],
+    "definicion": "Principio abierto/cerrado: abierto a extensión, cerrado a modificación. En el hexágono, un canal o una tecnología nueva es un adaptador nuevo, sin tocar el núcleo.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "concepto": "d1-ocp-lsp-isp",
+    "basico": true
+  },
+  {
+    "id": "onion",
+    "termino": "Onion Architecture",
+    "variantes": [
+      "Onion"
+    ],
+    "definicion": "Arquitectura que dibuja el sistema en capas de cebolla con el dominio en el centro. Como hexagonal y Clean, aplica DIP: las dependencias apuntan hacia el núcleo y el negocio no conoce la tecnología.",
+    "dia": 7,
+    "fuente": "docs/day-07/02-hexagonal-vs-clean.md",
+    "concepto": "d7-familia-dip"
+  },
+  {
+    "id": "outbox",
+    "termino": "Outbox",
+    "variantes": [
+      "outbox",
+      "Transactional Outbox"
+    ],
+    "definicion": "Patrón que guarda el evento en una tabla de la misma BD y en la misma transacción que el cambio; un relay lo publica después en el broker. Evita la escritura dual, pero el evento puede llegar repetido.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-outbox"
+  },
+  {
+    "id": "panal",
+    "termino": "Panal de tests",
+    "variantes": [
+      "panal"
+    ],
+    "definicion": "Forma de suite que propuso Spotify para microservicios pequeños: pocos unitarios y sobre todo tests de integración, porque el riesgo está en la BD y en otros servicios, no en una lógica interna trivial.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-forma-suite"
+  },
+  {
+    "id": "piramide",
+    "termino": "Pirámide de tests",
+    "variantes": [
+      "pirámide de tests",
+      "pirámide"
+    ],
+    "definicion": "Forma clásica de la suite: muchos tests unitarios baratos, algunos de integración y pocos E2E. Encaja con un dominio rico, donde el riesgo está en las reglas.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-forma-suite"
+  },
+  {
+    "id": "pojo",
+    "termino": "POJO",
+    "variantes": [
+      "POJO",
+      "POJOs"
+    ],
+    "definicion": "Plain Old Java Object: clase Java corriente, sin anotaciones ni herencia de un framework. En el curso los servicios de aplicación son POJOs que la composition root crea con `new`.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-composition-root",
+    "basico": true
+  },
+  {
+    "id": "ports-and-adapters",
+    "termino": "Ports & Adapters",
+    "variantes": [
+      "Ports & Adapters",
+      "Ports and Adapters"
+    ],
+    "definicion": "Nombre oficial que Alistair Cockburn dio a la arquitectura hexagonal (2005). «Hexagonal» es solo el apodo que ganó por el dibujo: el número de lados no significa nada.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-puertos-adaptadores",
+    "basico": true
+  },
+  {
+    "id": "presenter",
+    "termino": "Presenter",
+    "variantes": [
+      "presenter"
+    ],
+    "definicion": "En Clean, la pieza que implementa el Output Boundary y convierte el resultado del caso de uso en un View Model. En hexagonal no existe: el caso de uso devuelve o lanza y el adaptador traduce.",
+    "dia": 7,
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "concepto": "d7-boundaries-presenter"
+  },
+  {
+    "id": "problemdetail",
+    "termino": "ProblemDetail",
+    "variantes": [
+      "ProblemDetail"
+    ],
+    "definicion": "Formato estándar de error HTTP en JSON (RFC 9457), que Spring representa con la clase `ProblemDetail`. Lo construye el adaptador web al traducir una excepción de dominio; el dominio no sabe que existe.",
+    "dia": 3,
+    "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+    "concepto": "d3-errores-borde"
+  },
+  {
+    "id": "profile",
+    "termino": "@Profile",
+    "variantes": [
+      "@Profile"
+    ],
+    "definicion": "Anotación de Spring que activa un bean solo en ciertos perfiles. En el curso conmuta entornos completos: en `prod`, los adaptadores reales; en local y en tests, los de memoria.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-fakes-y-perfiles"
+  },
+  {
+    "id": "puerto",
+    "termino": "Puerto",
+    "variantes": [
+      "puerto",
+      "puertos"
+    ],
+    "definicion": "Interfaz que define el hexágono para hablar con el exterior, con nombre y tipos de negocio: `PasarelaDePago`, no `StripeClient`. Los adaptadores la usan (entrada) o la implementan (salida).",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-puertos-adaptadores",
+    "basico": true
+  },
+  {
+    "id": "puerto-de-entrada",
+    "termino": "Puerto de entrada",
+    "variantes": [
+      "puerto de entrada",
+      "puertos de entrada"
+    ],
+    "definicion": "Puerto por el que un actor externo pide algo a la aplicación (lado driving). Hay uno por caso de uso, como `ConfirmarPedidoUseCase`: lo implementa el servicio de aplicación y lo llama un adaptador de entrada.",
+    "dia": 2,
+    "fuente": "docs/day-02/04-clasificacion-de-puertos.md",
+    "concepto": "d2-entrada-salida",
+    "basico": true
+  },
+  {
+    "id": "puerto-de-salida",
+    "termino": "Puerto de salida",
+    "variantes": [
+      "puerto de salida",
+      "puertos de salida"
+    ],
+    "definicion": "Interfaz que la aplicación define en `application.port.out` para lo que necesita de fuera (lado driven), como `PedidoRepository` o `PasarelaDePago`. La llama el caso de uso y la implementa un adaptador de salida.",
+    "dia": 2,
+    "fuente": "docs/day-02/04-clasificacion-de-puertos.md",
+    "concepto": "d2-entrada-salida",
+    "basico": true
+  },
+  {
+    "id": "reconstituir",
+    "termino": "Reconstituir (rehidratar)",
+    "variantes": [
+      "reconstituir",
+      "rehidratar",
+      "rehidrata",
+      "rehidratación"
+    ],
+    "definicion": "Recrear un agregado que ya existía a partir de lo guardado, con `Pedido.reconstituir(...)`. No aplica reglas de alta ni registra eventos. Es la puerta del adaptador de persistencia, no de un caso de uso.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-fabricas"
+  },
+  {
+    "id": "regla-de-dependencia",
+    "termino": "Regla de dependencia",
+    "variantes": [
+      "regla de dependencia",
+      "reglas de dependencia"
+    ],
+    "definicion": "Las dependencias de código fuente solo apuntan hacia dentro: `infrastructure` importa `application` y esta importa `domain`, nunca al revés. Es lo que comparten hexagonal, Onion y Clean.",
+    "dia": 1,
+    "fuente": "docs/day-01/04-introduccion-arquitectura-hexagonal.md",
+    "concepto": "d1-puertos-adaptadores",
+    "basico": true
+  },
+  {
+    "id": "relay",
+    "termino": "Relay",
+    "variantes": [
+      "relay"
+    ],
+    "definicion": "Proceso del outbox que lee los eventos pendientes de la tabla, los publica en el broker y los marca como enviados. Si muere tras publicar y antes de marcar, reenvía: la entrega es at-least-once.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-outbox"
+  },
+  {
+    "id": "repositorio",
+    "termino": "Repositorio (Repository)",
+    "variantes": [
+      "repositorio",
+      "repositorios",
+      "Repository"
+    ],
+    "definicion": "Patrón que simula una colección de agregados en lenguaje de dominio, como `PedidoRepository`. En hexagonal es el puerto de salida natural; el «Repository» de Spring Data es otra cosa.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-repository-vs-dao",
+    "basico": true
+  },
+  {
+    "id": "request-model",
+    "termino": "Request Model y Response Model",
+    "variantes": [
+      "Request Model",
+      "Response Model"
+    ],
+    "definicion": "Estructuras de datos simples de Clean, sin anotaciones de framework, con la entrada y la salida de un caso de uso. En hexagonal equivalen al comando y al resultado del puerto de entrada.",
+    "dia": 7,
+    "fuente": "docs/day-07/01-clean-architecture.md",
+    "concepto": "d7-boundaries-presenter"
+  },
+  {
+    "id": "requires-new",
+    "termino": "REQUIRES_NEW",
+    "variantes": [
+      "REQUIRES_NEW"
+    ],
+    "definicion": "Propagación de `@Transactional` que suspende la transacción actual y abre otra independiente, con su propia conexión. Sirve, por ejemplo, para una auditoría que debe persistir aunque falle lo demás.",
+    "dia": 6,
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "concepto": "d6-trampas-transaccion"
+  },
+  {
+    "id": "responsestatus",
+    "termino": "@ResponseStatus",
+    "variantes": [
+      "@ResponseStatus"
+    ],
+    "definicion": "Anotación de Spring Web que fija el código HTTP de una excepción o de un método. Ponerla en una excepción de dominio hace que el dominio importe Spring y dé semántica HTTP a lo que también llega por Kafka.",
+    "dia": 3,
+    "fuente": "docs/day-03/06-ejercicios-dia-03.md",
+    "concepto": "d3-errores-borde"
+  },
+  {
+    "id": "restclient",
+    "termino": "RestClient",
+    "variantes": [
+      "RestClient"
+    ],
+    "definicion": "Cliente HTTP síncrono de Spring. En el hexágono solo aparece dentro del adaptador de salida, configurado con timeouts; ni el puerto ni el caso de uso saben que existe.",
+    "dia": 4,
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "concepto": "d4-resiliencia"
+  },
+  {
+    "id": "restcontrolleradvice",
+    "termino": "@RestControllerAdvice",
+    "variantes": [
+      "@RestControllerAdvice"
+    ],
+    "definicion": "Clase de Spring que centraliza el manejo de excepciones de los controladores. En el adaptador web traduce cada excepción de dominio a su código HTTP y a un `ProblemDetail`.",
+    "dia": 3,
+    "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+    "concepto": "d3-errores-borde"
+  },
+  {
+    "id": "result",
+    "termino": "Result",
+    "variantes": [
+      "Result"
+    ],
+    "definicion": "Alternativa a Guard: el método devuelve un resultado tipado de éxito o fallo y el llamante lo inspecciona, por ejemplo con un `switch`. El compilador obliga a tratar cada caso, a cambio de más código.",
+    "dia": 3,
+    "fuente": "docs/day-03/04-gestion-de-errores-en-el-borde.md",
+    "concepto": "d3-excepcion-o-resultado"
+  },
+  {
+    "id": "saga",
+    "termino": "Saga",
+    "variantes": [
+      "saga",
+      "sagas"
+    ],
+    "definicion": "Secuencia de transacciones locales entre servicios con su propia BD. Si un paso falla, se ejecutan compensaciones que deshacen los anteriores. Se coordina por coreografía (eventos) u orquestación.",
+    "dia": 6,
+    "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+    "concepto": "d6-idempotencia-y-sagas"
+  },
+  {
+    "id": "scheduled",
+    "termino": "@Scheduled",
+    "variantes": [
+      "@Scheduled"
+    ],
+    "definicion": "Anotación de Spring que ejecuta un método de forma periódica. Un job `@Scheduled` es un adaptador de entrada más: llama a los mismos puertos de entrada que el controlador REST.",
+    "dia": 3,
+    "fuente": "docs/day-03/05-otros-adaptadores-de-entrada.md",
+    "concepto": "d3-muchas-puertas"
+  },
+  {
+    "id": "self-invocation",
+    "termino": "Self-invocation",
+    "variantes": [
+      "self-invocation"
+    ],
+    "definicion": "Llamada de un bean a su propio método con `this`. No pasa por el proxy de Spring, así que `@Transactional` no se aplica: compila, el test unitario pasa y en producción no hay transacción.",
+    "dia": 6,
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "concepto": "d6-trampas-transaccion"
+  },
+  {
+    "id": "service",
+    "termino": "@Service",
+    "variantes": [
+      "@Service"
+    ],
+    "definicion": "Estereotipo de Spring para registrar un bean por escaneo. En la aplicación ahorra cableado, pero `application` pasa a depender de Spring. El curso lo evita; si se elige, la regla de ArchUnit lo deja escrito.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-composition-root"
+  },
+  {
+    "id": "servicio-de-aplicacion",
+    "termino": "Servicio de aplicación",
+    "variantes": [
+      "servicio de aplicación",
+      "servicios de aplicación"
+    ],
+    "definicion": "Clase de `application.service` que implementa un caso de uso. Solo orquesta (carga el agregado, llama al dominio, guarda y publica) y solo habla con puertos. Las reglas de negocio no son suyas.",
+    "dia": 2,
+    "fuente": "docs/day-02/05-servicios-de-aplicacion.md",
+    "concepto": "d2-servicio-aplicacion",
+    "basico": true
+  },
+  {
+    "id": "servicio-de-dominio",
+    "termino": "Servicio de dominio",
+    "variantes": [
+      "servicio de dominio",
+      "servicios de dominio"
+    ],
+    "definicion": "Lógica de negocio sin estado que no cabe en una sola entidad, como `CalculadoraDePrecios`. Vive en el dominio, sin puertos ni I/O. No es el servicio de aplicación.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-servicios-eventos-excepciones",
+    "basico": true
+  },
+  {
+    "id": "slice",
+    "termino": "Slice de test",
+    "variantes": [
+      "slice web",
+      "slice test",
+      "slice tests"
+    ],
+    "definicion": "Test de Spring Boot que arranca solo la parte del contexto de una capa técnica, como `@WebMvcTest` (web) o `@DataJpaTest` (JPA). Cada slice coincide con un tipo de adaptador.",
+    "dia": 3,
+    "fuente": "docs/day-03/01-que-es-un-adaptador-de-entrada.md",
+    "concepto": "d3-test-adaptadores"
+  },
+  {
+    "id": "solid",
+    "termino": "SOLID",
+    "variantes": [
+      "SOLID"
+    ],
+    "definicion": "Los cinco principios de diseño orientado a objetos: SRP, OCP, LSP, ISP y DIP. En el hexágono reaparecen a escala de arquitectura, sobre todo DIP.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "basico": true
+  },
+  {
+    "id": "specification",
+    "termino": "Specification",
+    "variantes": [
+      "Specification"
+    ],
+    "definicion": "Patrón: objeto del dominio que responde si un agregado cumple un criterio de negocio (`seCumple(Pedido)`). El puerto la recibe y el adaptador la traduce a SQL. No es la `Specification` de Spring Data.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-specification"
+  },
+  {
+    "id": "spring-data",
+    "termino": "Spring Data",
+    "variantes": [
+      "Spring Data",
+      "Spring Data JPA"
+    ],
+    "definicion": "Proyecto de Spring que genera repositorios a partir de interfaces como `JpaRepository`. En hexagonal es un detalle interno del adaptador de persistencia: su «Repository» no es el puerto.",
+    "dia": 4,
+    "fuente": "docs/day-04/02-adaptador-de-persistencia-jpa.md",
+    "concepto": "d4-adaptador-jpa"
+  },
+  {
+    "id": "spring-modulith",
+    "termino": "Spring Modulith",
+    "variantes": [
+      "Spring Modulith"
+    ],
+    "definicion": "Proyecto oficial de Spring para monolitos modulares: trata cada subpaquete directo del principal como un módulo y verifica que solo use la API pública de los demás. Cada módulo puede ser un hexágono.",
+    "dia": 4,
+    "fuente": "docs/day-04/06-verificar-la-arquitectura-con-archunit.md"
+  },
+  {
+    "id": "open-in-view",
+    "termino": "spring.jpa.open-in-view",
+    "variantes": [
+      "spring.jpa.open-in-view"
+    ],
+    "definicion": "Propiedad de Spring Boot, activa por defecto, que mantiene abierta la sesión JPA hasta pintar la respuesta HTTP. En hexagonal se desactiva: esconde consultas en el controlador, provoca N+1 y retiene conexiones.",
+    "dia": 6,
+    "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+    "concepto": "d6-agregado-entero"
+  },
+  {
+    "id": "springboottest",
+    "termino": "@SpringBootTest",
+    "variantes": [
+      "@SpringBootTest"
+    ],
+    "definicion": "Test que arranca el contexto completo de Spring. Sirve para los pocos E2E y para comprobar el cableado; para probar una regla de dominio o un servicio de aplicación sobra.",
+    "dia": 5,
+    "fuente": "docs/day-05/05-validacion-completa.md",
+    "concepto": "d5-e2e"
+  },
+  {
+    "id": "spy",
+    "termino": "Spy (espía)",
+    "variantes": [
+      "spy",
+      "espía"
+    ],
+    "definicion": "Stub que además registra cómo se le llamó para comprobarlo después, como un `PublicadorDeEventos` que guarda los eventos en una lista. `Mockito.spy` es otra cosa: un spy parcial sobre un objeto real.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-dobles-meszaros"
+  },
+  {
+    "id": "srp",
+    "termino": "SRP",
+    "variantes": [
+      "SRP",
+      "responsabilidad única"
+    ],
+    "definicion": "Principio de responsabilidad única: un módulo responde ante un solo actor. `Pedido.confirmar()` lleva la regla, `PedidoRepository` la persistencia y el caso de uso la orquestación.",
+    "dia": 1,
+    "fuente": "docs/day-01/02-principios-de-diseno-clave.md",
+    "concepto": "d1-acoplamiento-cohesion",
+    "basico": true
+  },
+  {
+    "id": "strangler-fig",
+    "termino": "Strangler Fig",
+    "variantes": [
+      "strangler fig"
+    ],
+    "definicion": "Estrategia de migración: construir lo nuevo alrededor del sistema viejo y desviarle funcionalidad poco a poco (en el curso, endpoint a endpoint) hasta poder retirarlo. Lo contrario del big bang.",
+    "dia": 8,
+    "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+    "concepto": "d8-strangler-branch"
+  },
+  {
+    "id": "stub",
+    "termino": "Stub",
+    "variantes": [
+      "stub"
+    ],
+    "definicion": "Doble que devuelve respuestas preprogramadas, como un `CatalogoProductos` que siempre da stock 10. No verifica nada: un `mock(...)` con `when(...).thenReturn(...)` y sin `verify` es, en rigor, un stub.",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-dobles-meszaros"
+  },
+  {
+    "id": "table-data-gateway",
+    "termino": "Table Data Gateway",
+    "variantes": [
+      "Table Data Gateway"
+    ],
+    "definicion": "Patrón de un objeto por tabla que encapsula su SQL y devuelve filas, sin dominio. En hexagonal solo cabe dentro de un adaptador, como detalle de implementación.",
+    "dia": 6,
+    "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+    "concepto": "d6-repository-vs-dao"
+  },
+  {
+    "id": "test-data-builder",
+    "termino": "Test Data Builder",
+    "variantes": [
+      "Test Data Builder"
+    ],
+    "definicion": "Builder fluido de test con valores por defecto razonables: solo dices lo que importa, como `unPedido().enEstado(PAGADO).build()`. En el curso construye con `Pedido.reconstituir(...)`.",
+    "dia": 5,
+    "fuente": "docs/day-05/02-testing-del-dominio.md",
+    "concepto": "d5-datos-de-test"
+  },
+  {
+    "id": "test-de-caracterizacion",
+    "termino": "Test de caracterización",
+    "variantes": [
+      "test de caracterización",
+      "tests de caracterización",
+      "caracterización"
+    ],
+    "definicion": "Test que fija lo que el sistema hace hoy, no lo que debería hacer (Feathers): no juzga, fotografía. Es la red de seguridad para migrar un legacy que no tiene tests.",
+    "dia": 8,
+    "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+    "concepto": "d8-golden-master"
+  },
+  {
+    "id": "test-de-contrato",
+    "termino": "Test de contrato",
+    "variantes": [
+      "test de contrato"
+    ],
+    "definicion": "Batería abstracta de tests escrita contra un puerto y heredada por cada implementación, el fake y el adaptador real. Si las dos la pasan, son intercambiables y puedes fiarte del fake.",
+    "dia": 5,
+    "fuente": "docs/day-05/03-testing-de-casos-de-uso.md",
+    "concepto": "d5-contrato-puerto"
+  },
+  {
+    "id": "testcontainers",
+    "termino": "Testcontainers",
+    "variantes": [
+      "Testcontainers"
+    ],
+    "definicion": "Librería que arranca contenedores Docker desde el test, como un PostgreSQL real, y los destruye al terminar. Permite probar el adaptador de salida contra la misma tecnología que producción.",
+    "dia": 5,
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "concepto": "d5-test-adaptador-out"
+  },
+  {
+    "id": "transaction-script",
+    "termino": "Transaction Script",
+    "variantes": [
+      "Transaction Script"
+    ],
+    "definicion": "Patrón de un procedimiento por operación de negocio, con la lógica en el servicio y no en el dominio. Es el `PedidoService` gordo de las capas y en lo que degenera VSA si nunca extrae dominio.",
+    "dia": 1,
+    "fuente": "docs/day-01/01-contexto-historico-patrones.md"
+  },
+  {
+    "id": "transactional",
+    "termino": "@Transactional",
+    "variantes": [
+      "@Transactional"
+    ],
+    "definicion": "Anotación de Spring que abre una transacción a través de un proxy del bean. En el servicio de aplicación es la opción pragmática, pero `application` pasa a importar Spring. Nunca va en el dominio.",
+    "dia": 6,
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "concepto": "d6-limite-transaccional"
+  },
+  {
+    "id": "transactiontemplate",
+    "termino": "TransactionTemplate",
+    "variantes": [
+      "TransactionTemplate"
+    ],
+    "definicion": "Clase de Spring para abrir transacciones por código, sin anotaciones ni proxies. La usa la infraestructura (un decorador o el adaptador de `EjecutorTransaccional`) para que `application` no importe Spring.",
+    "dia": 6,
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "concepto": "d6-limite-transaccional"
+  },
+  {
+    "id": "trofeo",
+    "termino": "Trofeo de tests",
+    "variantes": [
+      "trofeo"
+    ],
+    "definicion": "Forma de suite de Kent C. Dodds, nacida en frontend: análisis estático en la base, pocos unitarios, muchos de integración y pocos E2E. Como el panal, encaja en un CRUD fino o un servicio «pegamento».",
+    "dia": 5,
+    "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+    "concepto": "d5-forma-suite"
+  },
+  {
+    "id": "unidad-de-trabajo",
+    "termino": "Unidad de trabajo",
+    "variantes": [
+      "unidad de trabajo"
+    ],
+    "definicion": "Patrón (Unit of Work) que agrupa cambios y los confirma o revierte juntos. En el curso el caso de uso es la unidad de trabajo de negocio, y la transacción se abre y se cierra en él.",
+    "dia": 6,
+    "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+    "concepto": "d6-limite-transaccional"
+  },
+  {
+    "id": "usecase",
+    "termino": "@UseCase",
+    "variantes": [
+      "@UseCase"
+    ],
+    "definicion": "Anotación propia del proyecto, sin imports de Spring, para marcar los servicios de aplicación. La infraestructura configura `@ComponentScan` para que Spring la reconozca y cree los beans.",
+    "dia": 4,
+    "fuente": "docs/day-04/05-gestion-de-dependencias.md",
+    "concepto": "d4-composition-root"
+  },
+  {
+    "id": "value-object",
+    "termino": "Value object",
+    "variantes": [
+      "value object",
+      "value objects"
+    ],
+    "definicion": "Objeto de dominio sin identidad, definido por sus valores: inmutable, validado al construirse y comparado por valor. En el curso son `record`, como `Dinero`, `Cantidad` o `PedidoId`.",
+    "dia": 2,
+    "fuente": "docs/day-02/01-componentes-internos-del-dominio.md",
+    "concepto": "d2-entidad-value-object",
+    "basico": true
+  },
+  {
+    "id": "version",
+    "termino": "@Version",
+    "variantes": [
+      "@Version"
+    ],
+    "definicion": "Anotación JPA para el bloqueo optimista: cada `UPDATE` comprueba y sube una columna de versión. Si otra transacción la cambió antes, lanza `OptimisticLockException` en vez de pisar el cambio.",
+    "dia": 6,
+    "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+    "concepto": "d6-esquema-y-version"
+  },
+  {
+    "id": "vertical-slice",
+    "termino": "Vertical Slice Architecture (VSA)",
+    "variantes": [
+      "Vertical Slice",
+      "Vertical Slice Architecture",
+      "VSA"
+    ],
+    "definicion": "Arquitectura de Jimmy Bogard que organiza el código por feature, no por capa: cada slice va de la entrada a la BD y decide sola cómo resolverse. Lo que cambia junto vive junto.",
+    "dia": 7,
+    "fuente": "docs/day-07/03-vertical-slice-architecture.md",
+    "concepto": "d7-vertical-slice"
+  },
+  {
+    "id": "webmvctest",
+    "termino": "@WebMvcTest",
+    "variantes": [
+      "@WebMvcTest"
+    ],
+    "definicion": "Slice de Spring Boot Test que arranca solo la capa web (controladores, advice, Jackson, validación) y simula las peticiones con `MockMvc`. Prueba el adaptador de entrada con los puertos de entrada doblados.",
+    "dia": 5,
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "concepto": "d5-test-adaptador-in"
+  },
+  {
+    "id": "wiremock",
+    "termino": "WireMock",
+    "variantes": [
+      "WireMock"
+    ],
+    "definicion": "Servidor HTTP simulado que hace de API externa en los tests. Prueba el adaptador cliente HTTP de verdad (JSON exacto, códigos, timeouts), cosa que un mock de `RestClient` no hace.",
+    "dia": 5,
+    "fuente": "docs/day-05/04-testing-de-infraestructura.md",
+    "concepto": "d5-test-adaptador-out"
+  },
+  {
+    "id": "http-2xx-4xx-5xx",
+    "termino": "Familias de códigos HTTP",
+    "variantes": [
+      "2xx",
+      "4xx",
+      "5xx"
+    ],
+    "definicion": "El primer dígito dice quién responde qué: `2xx`, todo ha ido bien; `4xx`, la petición del cliente tiene un problema; `5xx`, el servidor ha fallado al atenderla.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-errores-borde",
+    "basico": true
+  },
+  {
+    "id": "http-200",
+    "termino": "200 OK",
+    "variantes": [
+      "200 OK",
+      "HTTP 200"
+    ],
+    "definicion": "Respuesta correcta con cuerpo. Es la de una consulta que encuentra lo que se pide, como `GET /api/pedidos/{id}` con su `PedidoResponse`.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-rest-casos-de-uso",
+    "basico": true
+  },
+  {
+    "id": "http-201",
+    "termino": "201 Created",
+    "variantes": [
+      "201 Created",
+      "201"
+    ],
+    "definicion": "Se ha creado un recurso. Va con la cabecera `Location`, que dice dónde está el nuevo, como al crear un pedido.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-rest-casos-de-uso",
+    "basico": true
+  },
+  {
+    "id": "http-204",
+    "termino": "204 No Content",
+    "variantes": [
+      "204 No Content",
+      "204"
+    ],
+    "definicion": "La acción se ha hecho y no hay nada que devolver, como al confirmar un pedido.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-rest-casos-de-uso",
+    "basico": true
+  },
+  {
+    "id": "http-400",
+    "termino": "400 Bad Request",
+    "variantes": [
+      "400 Bad Request",
+      "400"
+    ],
+    "definicion": "La petición está mal formada: JSON roto, un campo obligatorio que falta o un UUID inválido. Es un error de forma, no de negocio.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-errores-borde",
+    "basico": true
+  },
+  {
+    "id": "http-401",
+    "termino": "401 Unauthorized",
+    "variantes": [
+      "401 Unauthorized",
+      "401"
+    ],
+    "definicion": "El servidor no acepta nuestras credenciales: la API key falta, no vale o ha caducado.",
+    "dia": 4,
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "concepto": "d4-rechazo-vs-fallo",
+    "basico": true
+  },
+  {
+    "id": "http-402",
+    "termino": "402 Payment Required",
+    "variantes": [
+      "402 Payment Required",
+      "402"
+    ],
+    "definicion": "Las pasarelas de pago lo usan para decir «pago rechazado», por ejemplo por falta de saldo. Es una respuesta de negocio, no un fallo.",
+    "dia": 4,
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "concepto": "d4-rechazo-vs-fallo",
+    "basico": true
+  },
+  {
+    "id": "http-404",
+    "termino": "404 Not Found",
+    "variantes": [
+      "404 Not Found",
+      "404"
+    ],
+    "definicion": "Lo que se pide no existe, como un pedido con un id que no está en la base de datos.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-errores-borde",
+    "basico": true
+  },
+  {
+    "id": "http-409",
+    "termino": "409 Conflict",
+    "variantes": [
+      "409 Conflict",
+      "409"
+    ],
+    "definicion": "La petición es correcta, pero choca con el estado actual del recurso, como confirmar un pedido que ya está cancelado.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-errores-borde",
+    "basico": true
+  },
+  {
+    "id": "http-422",
+    "termino": "422 Unprocessable Entity",
+    "variantes": [
+      "422 Unprocessable Entity",
+      "422"
+    ],
+    "definicion": "La petición está bien formada, pero una regla de negocio impide hacerla. Hay equipos que usan `409` para esto: lo importante es elegir uno y ser coherente.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-errores-borde",
+    "basico": true
+  },
+  {
+    "id": "http-429",
+    "termino": "429 Too Many Requests",
+    "variantes": [
+      "429 Too Many Requests",
+      "429"
+    ],
+    "definicion": "Hemos hecho demasiadas peticiones en poco tiempo y el servidor nos frena. No es que la petición esté mal: más tarde funcionará.",
+    "dia": 4,
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "concepto": "d4-rechazo-vs-fallo",
+    "basico": true
+  },
+  {
+    "id": "http-500",
+    "termino": "500 Internal Server Error",
+    "variantes": [
+      "500 Internal Server Error",
+      "500"
+    ],
+    "definicion": "El servidor ha fallado por algo inesperado, normalmente un bug. Se responde con un mensaje genérico, sin contar detalles internos.",
+    "dia": 3,
+    "fuente": "docs/day-03/02-adaptador-rest-spring-mvc.md",
+    "concepto": "d3-errores-borde",
+    "basico": true
+  },
+  {
+    "id": "http-503",
+    "termino": "503 Service Unavailable",
+    "variantes": [
+      "503 Service Unavailable",
+      "503"
+    ],
+    "definicion": "El servidor está caído o saturado y ahora no puede atender. Es un fallo técnico pasajero: puede funcionar si se reintenta.",
+    "dia": 4,
+    "fuente": "docs/day-04/03-adaptador-cliente-http.md",
+    "concepto": "d4-rechazo-vs-fallo",
+    "basico": true
+  }
+]

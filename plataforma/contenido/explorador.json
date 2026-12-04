@@ -1,0 +1,1433 @@
+{
+  "nodos": [
+    {
+      "id": "ClienteHttp",
+      "nombre": "Cliente HTTP",
+      "zona": "actor",
+      "rol": "Actor que conduce la aplicación (driving)",
+      "queHace": "Navegador, app móvil, `curl` u otro servicio que llama a `/api/pedidos`. Es quien inicia la conversación: usa la aplicación. El hexágono no sabe quién es; solo ve llegar llamadas a sus puertos de entrada a través del adaptador web.",
+      "claves": [
+        "Está fuera del hexágono, en el lado izquierdo: «me usan».",
+        "Habla HTTP y JSON; nunca ve un `Pedido` ni un command, solo los DTO del adaptador web."
+      ]
+    },
+    {
+      "id": "TestJUnit",
+      "nombre": "Test JUnit",
+      "zona": "actor",
+      "rol": "Actor que conduce la aplicación (driving)",
+      "queHace": "`PedidoServicesTest` conduce los mismos servicios que usa el controlador (crear, añadir línea, confirmar y consultar), pero sin HTTP ni Spring: los crea con `new`, les pasa fakes en memoria y los llama directamente. Es la prueba de que la aplicación puede ser conducida por cualquier actor.",
+      "claves": [
+        "Hace a la vez de actor y de composition root: en `setUp()` cablea a mano lo que en producción cablea `BeanConfiguration`.",
+        "Corre en milisegundos: no arranca contexto de Spring ni base de datos."
+      ]
+    },
+    {
+      "id": "PedidoController",
+      "nombre": "PedidoController",
+      "zona": "adaptador-in",
+      "paquete": "infrastructure.adapter.in.web",
+      "rol": "Adaptador de entrada REST (driving)",
+      "queHace": "Traduce HTTP a una llamada a un puerto de entrada: convierte ruta y JSON en un command con tipos del dominio (`PedidoId`, `ClienteId`…), invoca el caso de uso y traduce el resultado a 201, 204 o 200. Vive en infraestructura porque Spring MVC es tecnología. Cero lógica de negocio.",
+      "depende": "De los cinco puertos de entrada y sus commands, de value objects del dominio para construirlos, de sus DTO y de Spring MVC y Bean Validation. No debe depender de los `XxxService` concretos, de puertos de salida ni de nada de `adapter.out`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/in/web/PedidoController.java",
+      "fragmento": "@RestController\n@RequestMapping(\"/api/pedidos\")\npublic class PedidoController {\n    private final CrearPedidoUseCase crearPedido;\n    private final AnadirLineaUseCase anadirLinea;\n    private final ConfirmarPedidoUseCase confirmarPedido;\n    // ...\n    @PostMapping(\"/{id}/confirmacion\")\n    public ResponseEntity<Void> confirmar(@PathVariable UUID id) {\n        confirmarPedido.ejecutar(\n                new ConfirmarPedidoCommand(new PedidoId(id)));\n        return ResponseEntity.noContent().build();\n    }\n    // ...\n    @GetMapping(\"/{id}\")\n    public PedidoResponse consultar(@PathVariable UUID id) {\n        return PedidoResponse.desde(\n                consultarPedido.consultar(new PedidoId(id)));\n    }\n}",
+      "claves": [
+        "Los campos son interfaces (`ConfirmarPedidoUseCase`), no clases `Service`: no sabe quién implementa el caso de uso.",
+        "Lo que Spring le inyecta es la lambda transaccional de `BeanConfiguration`, y no se entera.",
+        "Los comandos responden 204 (201 con `Location` al crear); la lectura va por `GET`.",
+        "ArchUnit lo vigila: `adaptadoresNoSeConocenEntreSi` prohíbe que `adapter.in` importe `adapter.out`."
+      ]
+    },
+    {
+      "id": "GlobalExceptionHandler",
+      "nombre": "GlobalExceptionHandler",
+      "zona": "adaptador-in",
+      "paquete": "infrastructure.adapter.in.web",
+      "rol": "Traductor de errores de dominio a HTTP",
+      "queHace": "`@RestControllerAdvice` que convierte las excepciones de dominio en respuestas `ProblemDetail` (RFC 7807): no encontrado → 404, conflicto de estado o de stock → 409, cualquier otra `PedidoException` → 422 e `IllegalArgumentException` de los value objects → 400. Así el dominio lanza errores con nombre de negocio y no sabe nada de códigos HTTP.",
+      "depende": "De las excepciones de `domain.exception` y de Spring Web (`ProblemDetail`, `HttpStatus`). No debe contener reglas de negocio ni conocer adaptadores de salida.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/in/web/GlobalExceptionHandler.java",
+      "fragmento": "@RestControllerAdvice\npublic class GlobalExceptionHandler extends ResponseEntityExceptionHandler {\n    @ExceptionHandler({PedidoNoEncontradoException.class,\n            ProductoNoEncontradoException.class})\n    public ProblemDetail noEncontrado(PedidoException ex) {\n        return problema(HttpStatus.NOT_FOUND, \"Recurso no encontrado\", ex);\n    }\n\n    @ExceptionHandler({StockInsuficienteException.class,\n            TransicionDeEstadoInvalidaException.class})\n    public ProblemDetail conflicto(PedidoException ex) {\n        return problema(HttpStatus.CONFLICT,\n                \"Conflicto con el estado actual\", ex);\n    }\n\n    @ExceptionHandler(PedidoException.class)\n    public ProblemDetail reglaDeNegocio(PedidoException ex) {\n        return problema(HttpStatus.UNPROCESSABLE_ENTITY,\n                \"Regla de negocio violada\", ex);\n    }",
+      "claves": [
+        "La decisión «esta regla rota es un 409» es del adaptador web, no del dominio.",
+        "Una excepción de dominio nueva que herede de `PedidoException` cae en el 422 genérico sin tocar nada.",
+        "Otro adaptador de entrada (mensajería, consola) traduciría las mismas excepciones a su manera."
+      ]
+    },
+    {
+      "id": "PedidoResponse",
+      "nombre": "PedidoResponse",
+      "zona": "adaptador-in",
+      "paquete": "infrastructure.adapter.in.web.dto",
+      "rol": "DTO de salida HTTP",
+      "queHace": "Record que define la forma exacta del JSON que devuelve `GET /api/pedidos/{id}`. Se construye con `desde(PedidoDetalle)` a partir del modelo de lectura de la aplicación. Es el contrato público de la API: puede cambiar de forma sin tocar el dominio, y el dominio puede cambiar sin romper a los clientes.",
+      "depende": "Solo de `PedidoDetalle` (definido en el puerto `ConsultarPedidoQuery`) y de tipos del JDK. No importa el agregado `Pedido` ni nada de JPA. Jackson lo serializa sin necesitar anotaciones.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/in/web/dto/PedidoResponse.java",
+      "fragmento": "public record PedidoResponse(UUID id, UUID clienteId, String estado,\n                             List<LineaResponse> lineas, BigDecimal total,\n                             String moneda, Instant creadoEn) {\n\n    public record LineaResponse(String sku, int cantidad,\n                                BigDecimal precioUnitario,\n                                BigDecimal subtotal) {\n    }\n\n    public static PedidoResponse desde(PedidoDetalle detalle) {\n        return new PedidoResponse(detalle.id(), detalle.clienteId(),\n                detalle.estado(),\n                detalle.lineas().stream()\n                        .map(l -> new LineaResponse(l.sku(), l.cantidad(),\n                                l.precioUnitario(), l.subtotal()))\n                        .toList(),\n                detalle.total(), detalle.moneda(), detalle.creadoEn());\n    }\n}",
+      "claves": [
+        "Tres modelos para un pedido: `PedidoJpaEntity` (tabla), `Pedido` (negocio) y `PedidoResponse` (JSON). Cada uno cambia por un motivo distinto.",
+        "Sus hermanos `CrearPedidoRequest` y `AnadirLineaRequest` llevan Bean Validation (`@NotNull`, `@Min`): validan formato, no negocio.",
+        "`AnadirLineaRequest` no lleva precio: lo decide el catálogo, nunca el cliente."
+      ]
+    },
+    {
+      "id": "CrearPedidoUseCase",
+      "nombre": "CrearPedidoUseCase",
+      "zona": "puerto-in",
+      "paquete": "application.port.in",
+      "rol": "Puerto de entrada (driving)",
+      "queHace": "Interfaz que ofrece la aplicación para crear un pedido vacío en `BORRADOR`. Declara también su command, `CrearPedidoCommand`, un record que se valida al construirse. Es de la aplicación: la implementa `CrearPedidoService` y la usan los adaptadores de entrada.",
+      "depende": "Solo de tipos del dominio (`ClienteId`, `PedidoId`) y del JDK. No puede importar Spring, Jackson, DTO web ni nada de `infrastructure`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/in/CrearPedidoUseCase.java",
+      "fragmento": "package com.curso.pedidos.application.port.in;\n\nimport com.curso.pedidos.domain.model.ClienteId;\nimport com.curso.pedidos.domain.model.PedidoId;\n\nimport java.util.Objects;\n\n/** Puerto de entrada (driving): crear un pedido vacío en BORRADOR. */\n@FunctionalInterface\npublic interface CrearPedidoUseCase {\n\n    PedidoId ejecutar(CrearPedidoCommand command);\n\n    record CrearPedidoCommand(ClienteId clienteId) {\n        public CrearPedidoCommand {\n            Objects.requireNonNull(clienteId, \"clienteId obligatorio\");\n        }\n    }\n}",
+      "claves": [
+        "El command usa value objects (`ClienteId`), no `String` ni `UUID`: quien lo construye ya ha traducido.",
+        "Devuelve `PedidoId`: lo justo para que el adaptador web monte la cabecera `Location`.",
+        "`@FunctionalInterface`: permite que `BeanConfiguration` lo implemente con una lambda transaccional."
+      ]
+    },
+    {
+      "id": "AnadirLineaUseCase",
+      "nombre": "AnadirLineaUseCase",
+      "zona": "puerto-in",
+      "paquete": "application.port.in",
+      "rol": "Puerto de entrada (driving)",
+      "queHace": "Interfaz para añadir un producto y una cantidad a un pedido en `BORRADOR`. Su `AnadirLineaCommand` lleva `PedidoId`, `ProductoId` y `Cantidad`, pero no el precio: el precio lo pone el catálogo dentro del caso de uso.",
+      "depende": "Solo de value objects del dominio (`PedidoId`, `ProductoId`, `Cantidad`) y del JDK. Nada de Spring ni de infraestructura.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/in/AnadirLineaUseCase.java",
+      "fragmento": "import com.curso.pedidos.domain.model.Cantidad;\nimport com.curso.pedidos.domain.model.PedidoId;\nimport com.curso.pedidos.domain.model.ProductoId;\n// ...\n@FunctionalInterface\npublic interface AnadirLineaUseCase {\n\n    void ejecutar(AnadirLineaCommand command);\n\n    record AnadirLineaCommand(PedidoId pedidoId, ProductoId productoId,\n                              Cantidad cantidad) {\n        public AnadirLineaCommand {\n            Objects.requireNonNull(pedidoId, \"pedidoId obligatorio\");\n            Objects.requireNonNull(productoId, \"productoId obligatorio\");\n            Objects.requireNonNull(cantidad, \"cantidad obligatoria\");\n        }\n    }\n}",
+      "claves": [
+        "Una `Cantidad` no puede ser 0 ni negativa: el command ya llega con datos válidos.",
+        "Que el command no tenga precio es una decisión de negocio visible en la firma del puerto."
+      ]
+    },
+    {
+      "id": "ConfirmarPedidoUseCase",
+      "nombre": "ConfirmarPedidoUseCase",
+      "zona": "puerto-in",
+      "paquete": "application.port.in",
+      "rol": "Puerto de entrada (driving)",
+      "queHace": "Interfaz para confirmar un pedido. Un solo método, `ejecutar(ConfirmarPedidoCommand)`, que no devuelve nada: es un comando. La pueden llamar por igual el controlador REST, un test o un futuro listener de mensajería, y ninguno sabe qué hay detrás.",
+      "depende": "Solo de `PedidoId` y del JDK. No conoce HTTP ni al servicio que la implementa.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/in/ConfirmarPedidoUseCase.java",
+      "fragmento": "package com.curso.pedidos.application.port.in;\n\nimport com.curso.pedidos.domain.model.PedidoId;\n\nimport java.util.Objects;\n\n/** Puerto de entrada: confirmar un pedido (publica PedidoConfirmado). */\n@FunctionalInterface\npublic interface ConfirmarPedidoUseCase {\n\n    void ejecutar(ConfirmarPedidoCommand command);\n\n    record ConfirmarPedidoCommand(PedidoId pedidoId) {\n        public ConfirmarPedidoCommand {\n            Objects.requireNonNull(pedidoId, \"pedidoId obligatorio\");\n        }\n    }\n}",
+      "claves": [
+        "La interfaz vive en `application.port.in`; la implementación, en `application.service`.",
+        "En entrada el adaptador **usa** el puerto; en salida el adaptador **implementa** el puerto.",
+        "No devuelve `ResponseEntity` ni declara errores HTTP: habla solo lenguaje de negocio."
+      ]
+    },
+    {
+      "id": "CancelarPedidoUseCase",
+      "nombre": "CancelarPedidoUseCase",
+      "zona": "puerto-in",
+      "paquete": "application.port.in",
+      "rol": "Puerto de entrada (driving)",
+      "queHace": "Interfaz para cancelar un pedido. Mismo patrón que confirmar: un command con el `PedidoId` y un `ejecutar` sin retorno. La regla «no se cancela un pedido enviado ni uno ya cancelado» no está aquí ni en el servicio: la protege el agregado `Pedido`.",
+      "depende": "Solo de `PedidoId` y del JDK. Sin Spring ni infraestructura.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/in/CancelarPedidoUseCase.java",
+      "fragmento": "package com.curso.pedidos.application.port.in;\n\nimport com.curso.pedidos.domain.model.PedidoId;\n\nimport java.util.Objects;\n\n/** Puerto de entrada: cancelar un pedido (publica PedidoCancelado). */\n@FunctionalInterface\npublic interface CancelarPedidoUseCase {\n\n    void ejecutar(CancelarPedidoCommand command);\n\n    record CancelarPedidoCommand(PedidoId pedidoId) {\n        public CancelarPedidoCommand {\n            Objects.requireNonNull(pedidoId, \"pedidoId obligatorio\");\n        }\n    }\n}",
+      "claves": [
+        "Un puerto de entrada por caso de uso: quien solo cancela no depende de crear ni de consultar.",
+        "El command valida lo mínimo (`requireNonNull`); las reglas de negocio viven en el dominio."
+      ]
+    },
+    {
+      "id": "ConsultarPedidoQuery",
+      "nombre": "ConsultarPedidoQuery",
+      "zona": "puerto-in",
+      "paquete": "application.port.in",
+      "rol": "Puerto de entrada de lectura (query)",
+      "queHace": "Interfaz de lectura: dado un `PedidoId` devuelve un `PedidoDetalle`, un record inmutable con datos planos (`UUID`, `String`, `BigDecimal`). No devuelve el agregado para que el adaptador web no pueda llamar a `confirmar()` por accidente.",
+      "depende": "De `Pedido` y `PedidoId` (para construir `PedidoDetalle.desde(pedido)`) y del JDK. No conoce `PedidoResponse` ni JSON.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/in/ConsultarPedidoQuery.java",
+      "fragmento": "@FunctionalInterface\npublic interface ConsultarPedidoQuery {\n\n    PedidoDetalle consultar(PedidoId pedidoId);\n\n    record PedidoDetalle(UUID id, UUID clienteId, String estado,\n                         List<LineaDetalle> lineas, BigDecimal total,\n                         String moneda, Instant creadoEn) {\n\n        public static PedidoDetalle desde(Pedido pedido) {\n            // ...\n            return new PedidoDetalle(pedido.id().valor(),\n                    pedido.clienteId().valor(), pedido.estado().name(),\n                    lineas, pedido.total().importe(),\n                    pedido.total().moneda().getCurrencyCode(),\n                    pedido.creadoEn());\n        }\n    }\n    // ...\n}",
+      "claves": [
+        "Se llama `Query`, no `UseCase`: separa leer de modificar.",
+        "`PedidoDetalle` es el modelo de lectura de la aplicación; `PedidoResponse` es el contrato HTTP. Se parecen, pero no son lo mismo.",
+        "El total no se guarda: lo calcula `pedido.total()` al montar el detalle."
+      ]
+    },
+    {
+      "id": "CrearPedidoService",
+      "nombre": "CrearPedidoService",
+      "zona": "servicio",
+      "paquete": "application.service",
+      "rol": "Servicio de aplicación (caso de uso)",
+      "queHace": "Implementa `CrearPedidoUseCase`. Orquesta tres pasos: pide al dominio un pedido nuevo (`Pedido.crear`), lo guarda por el puerto `PedidoRepository` y devuelve su id. Es Java plano: sin `@Service` ni `@Transactional`.",
+      "depende": "Del puerto de entrada que implementa, del puerto de salida `PedidoRepository`, del dominio y de `java.time.Clock`. No debe importar Spring, JPA ni ningún adaptador.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/service/CrearPedidoService.java",
+      "fragmento": "import com.curso.pedidos.application.port.in.CrearPedidoUseCase;\nimport com.curso.pedidos.application.port.out.PedidoRepository;\nimport com.curso.pedidos.domain.model.Pedido;\nimport com.curso.pedidos.domain.model.PedidoId;\n\nimport java.time.Clock;\n// ...\npublic class CrearPedidoService implements CrearPedidoUseCase {\n\n    private final PedidoRepository pedidoRepository;\n    private final Clock clock;\n    // ...\n    @Override\n    public PedidoId ejecutar(CrearPedidoCommand command) {\n        Pedido pedido = Pedido.crear(command.clienteId(), clock);\n        pedidoRepository.guardar(pedido);\n        return pedido.id();\n    }\n}",
+      "claves": [
+        "Orquesta, no decide: que un pedido nazca en `BORRADOR` y sin líneas lo decide `Pedido.crear`.",
+        "Recibe el `Clock` por constructor para que las fechas sean deterministas en los tests.",
+        "No tiene anotaciones: se registra como bean en `BeanConfiguration`."
+      ]
+    },
+    {
+      "id": "AnadirLineaService",
+      "nombre": "AnadirLineaService",
+      "zona": "servicio",
+      "paquete": "application.service",
+      "rol": "Servicio de aplicación (caso de uso)",
+      "queHace": "Implementa `AnadirLineaUseCase`. Carga el pedido, pide el producto al puerto `CatalogoProductos` (precio y stock), comprueba que hay stock y delega en `pedido.anadirLinea(...)`; después guarda. Coordina dos puertos de salida.",
+      "depende": "De `PedidoRepository` y `CatalogoProductos` (interfaces), del dominio y de sus excepciones. No sabe si el catálogo está en memoria o detrás de HTTP.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/service/AnadirLineaService.java",
+      "fragmento": "public class AnadirLineaService implements AnadirLineaUseCase {\n    private final PedidoRepository pedidoRepository;\n    private final CatalogoProductos catalogoProductos;\n    // ...\n    public void ejecutar(AnadirLineaCommand command) {\n        Pedido pedido = pedidoRepository.buscarPorId(command.pedidoId())\n                .orElseThrow(() -> new PedidoNoEncontradoException(\n                        command.pedidoId()));\n        Producto producto = catalogoProductos\n                .buscarPorId(command.productoId())\n                .orElseThrow(() -> new ProductoNoEncontradoException(\n                        command.productoId()));\n        if (!producto.hayStockPara(command.cantidad())) {\n            throw new StockInsuficienteException(\n                    producto.id(), command.cantidad(), producto.stock());\n        }\n        pedido.anadirLinea(\n                producto.id(), command.cantidad(), producto.precio());\n        pedidoRepository.guardar(pedido);\n    }",
+      "claves": [
+        "El precio sale de `producto.precio()`: lo decide el catálogo, nunca el cliente.",
+        "Lanza excepciones de dominio con nombre (`StockInsuficienteException`), no `RuntimeException`.",
+        "La regla «solo se añaden líneas en `BORRADOR`» no está aquí: está en `Pedido.anadirLinea`."
+      ]
+    },
+    {
+      "id": "ConfirmarPedidoService",
+      "nombre": "ConfirmarPedidoService",
+      "zona": "servicio",
+      "paquete": "application.service",
+      "rol": "Servicio de aplicación (caso de uso)",
+      "queHace": "Implementa `ConfirmarPedidoUseCase` en cuatro líneas: carga el pedido por el puerto, le dice `confirmar()`, lo guarda y publica los eventos que el agregado acumuló. No contiene ningún `if` de negocio: las reglas están en `Pedido`.",
+      "depende": "De `ConfirmarPedidoUseCase`, de los puertos `PedidoRepository` y `PublicadorDeEventos`, de `Pedido` y de `PedidoNoEncontradoException`. Ni Spring, ni JPA, ni adaptadores.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/service/ConfirmarPedidoService.java",
+      "fragmento": "import com.curso.pedidos.application.port.in.ConfirmarPedidoUseCase;\nimport com.curso.pedidos.application.port.out.PedidoRepository;\nimport com.curso.pedidos.application.port.out.PublicadorDeEventos;\nimport com.curso.pedidos.domain.exception.PedidoNoEncontradoException;\nimport com.curso.pedidos.domain.model.Pedido;\n\npublic class ConfirmarPedidoService implements ConfirmarPedidoUseCase {\n    private final PedidoRepository pedidoRepository;\n    private final PublicadorDeEventos publicadorDeEventos;\n    // ...\n    @Override\n    public void ejecutar(ConfirmarPedidoCommand command) {\n        Pedido pedido = pedidoRepository.buscarPorId(command.pedidoId())\n                .orElseThrow(() ->\n                        new PedidoNoEncontradoException(command.pedidoId()));\n        pedido.confirmar();\n        pedidoRepository.guardar(pedido);\n        publicadorDeEventos.publicar(pedido.extraerEventos());\n    }\n}",
+      "claves": [
+        "Patrón fijo de un caso de uso: cargar → pedir al dominio → guardar → publicar eventos.",
+        "Publica **después** de guardar: `publicar(pedido.extraerEventos())`.",
+        "La transacción no se ve aquí: la pone por fuera la lambda de `BeanConfiguration`.",
+        "Se prueba con `new ConfirmarPedidoService(repository, publicador)` pasándole fakes."
+      ]
+    },
+    {
+      "id": "CancelarPedidoService",
+      "nombre": "CancelarPedidoService",
+      "zona": "servicio",
+      "paquete": "application.service",
+      "rol": "Servicio de aplicación (caso de uso)",
+      "queHace": "Implementa `CancelarPedidoUseCase` con la misma forma que confirmar: cargar, `pedido.cancelar()`, guardar y publicar `PedidoCancelado`. Si el pedido está `ENVIADO`, es el agregado quien lanza `TransicionDeEstadoInvalidaException`.",
+      "depende": "De su puerto de entrada, de `PedidoRepository` y `PublicadorDeEventos`, y del dominio. Sin frameworks.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/service/CancelarPedidoService.java",
+      "fragmento": "public class CancelarPedidoService implements CancelarPedidoUseCase {\n\n    private final PedidoRepository pedidoRepository;\n    private final PublicadorDeEventos publicadorDeEventos;\n    // ...\n    @Override\n    public void ejecutar(CancelarPedidoCommand command) {\n        Pedido pedido = pedidoRepository.buscarPorId(command.pedidoId())\n                .orElseThrow(() ->\n                        new PedidoNoEncontradoException(command.pedidoId()));\n        pedido.cancelar();\n        pedidoRepository.guardar(pedido);\n        publicadorDeEventos.publicar(pedido.extraerEventos());\n    }\n}",
+      "claves": [
+        "Tiene su test con Mockito (`CancelarPedidoServiceTest`): se simulan los puertos, no clases de Spring.",
+        "Si el pedido no existe, ni guarda ni publica: lo verifica `siNoExisteNoGuardaNiPublica`."
+      ]
+    },
+    {
+      "id": "ConsultarPedidoService",
+      "nombre": "ConsultarPedidoService",
+      "zona": "servicio",
+      "paquete": "application.service",
+      "rol": "Servicio de aplicación (consulta)",
+      "queHace": "Implementa `ConsultarPedidoQuery`: busca el pedido por el puerto y lo convierte en `PedidoDetalle` con `PedidoDetalle::desde`. Si no existe lanza `PedidoNoEncontradoException`, que el adaptador web traducirá a 404.",
+      "depende": "De `ConsultarPedidoQuery`, del puerto `PedidoRepository` y del dominio. No conoce `PedidoResponse` ni `PedidoJpaEntity`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/service/ConsultarPedidoService.java",
+      "fragmento": "public class ConsultarPedidoService implements ConsultarPedidoQuery {\n\n    private final PedidoRepository pedidoRepository;\n\n    public ConsultarPedidoService(PedidoRepository pedidoRepository) {\n        this.pedidoRepository = pedidoRepository;\n    }\n\n    @Override\n    public PedidoDetalle consultar(PedidoId pedidoId) {\n        return pedidoRepository.buscarPorId(pedidoId)\n                .map(PedidoDetalle::desde)\n                .orElseThrow(() -> new PedidoNoEncontradoException(pedidoId));\n    }\n}",
+      "claves": [
+        "No publica eventos ni modifica nada: es una lectura.",
+        "En producción va envuelto en una `TransactionTemplate` de solo lectura.",
+        "Devuelve datos, no el agregado: nadie fuera de la aplicación puede mutar un `Pedido` por esta vía."
+      ]
+    },
+    {
+      "id": "Pedido",
+      "nombre": "Pedido",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Agregado raíz",
+      "queHace": "El corazón del negocio. Toda modificación pasa por sus métodos (`anadirLinea`, `confirmar`, `cancelar`…), que protegen las invariantes: solo se añaden líneas en `BORRADOR`, no se confirma un pedido vacío, no se cancela uno `ENVIADO`. Acumula los eventos de dominio que provoca.",
+      "depende": "Solo de otros tipos de `domain` (value objects, eventos, excepciones) y del JDK. Ni Spring, ni JPA, ni Jackson, ni `application`, ni `infrastructure`: lo verifica ArchUnit en cada build.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/Pedido.java",
+      "fragmento": "    private EstadoPedido estado;\n    // ...\n    private final List<EventoDeDominio> eventos = new ArrayList<>();\n    // ...\n    public void confirmar() {\n        exigirEstado(EstadoPedido.BORRADOR, EstadoPedido.CONFIRMADO);\n        if (lineas.isEmpty()) {\n            throw new PedidoException(\n                    \"No se puede confirmar un pedido vacio (pedido \"\n                            + id + \")\");\n        }\n        estado = EstadoPedido.CONFIRMADO;\n        eventos.add(new PedidoConfirmado(id, clock.instant()));\n    }\n    // ...\n    public List<EventoDeDominio> extraerEventos() {\n        List<EventoDeDominio> pendientes = List.copyOf(eventos);\n        eventos.clear();\n        return pendientes;\n    }",
+      "claves": [
+        "Sin setters: el estado solo cambia mediante métodos con nombre de negocio.",
+        "`crear(...)` es la factoría de un pedido nuevo; `reconstituir(...)` lo rehidrata desde persistencia sin validar transiciones ni generar eventos.",
+        "`extraerEventos()` devuelve los eventos pendientes y vacía la lista: se publican una sola vez.",
+        "`total()` se calcula sumando subtotales; no es un campo guardado."
+      ]
+    },
+    {
+      "id": "LineaPedido",
+      "nombre": "LineaPedido",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Entidad interna del agregado",
+      "queHace": "Una línea del pedido: producto, cantidad y precio unitario. Calcula su `subtotal()`. Solo se modifica a través de `Pedido`: su método `incrementar` es package-private, así que nadie fuera de `domain.model` puede cambiar una línea por su cuenta.",
+      "depende": "De `ProductoId`, `Cantidad` y `Dinero` (mismo paquete) y de `java.util.Objects`. Nada de JPA: la clase con `@Entity` es `LineaPedidoJpaEntity`, en infraestructura.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/LineaPedido.java",
+      "fragmento": "/**\n * Entidad interna del agregado Pedido. Solo se modifica a traves de Pedido\n * (por eso el metodo que la cambia es package-private).\n */\npublic class LineaPedido {\n\n    private final ProductoId productoId;\n    private Cantidad cantidad;\n    private final Dinero precioUnitario;\n    // ...\n    public Dinero subtotal() {\n        return precioUnitario.multiplicar(cantidad.valor());\n    }\n\n    void incrementar(Cantidad adicional) {\n        this.cantidad = this.cantidad.sumar(adicional);\n    }",
+      "claves": [
+        "`Pedido.lineas()` devuelve una lista inmodificable: el agregado es la única puerta.",
+        "Guarda el precio del momento en que se añadió la línea; del catálogo solo conserva el `ProductoId`."
+      ]
+    },
+    {
+      "id": "EstadoPedido",
+      "nombre": "EstadoPedido",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Enum del dominio (estados del pedido)",
+      "queHace": "Los cinco estados posibles de un pedido: `BORRADOR`, `CONFIRMADO`, `PAGADO`, `ENVIADO` y `CANCELADO`. Al ser un enum, un estado mal escrito no compila. Las transiciones permitidas no están aquí, sino en los métodos de `Pedido`.",
+      "depende": "De nada: Java puro. Lo usan el agregado, las excepciones de dominio y también `PedidoJpaEntity`, que lo guarda con `@Enumerated(EnumType.STRING)`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/EstadoPedido.java",
+      "fragmento": "package com.curso.pedidos.domain.model;\n\npublic enum EstadoPedido {\n    BORRADOR,\n    CONFIRMADO,\n    PAGADO,\n    ENVIADO,\n    CANCELADO\n}",
+      "claves": [
+        "En la versión en capas el estado es un `String` y conviven `\"CONFIRMADO\"` y `\"confirmado\"`.",
+        "Que infraestructura importe un enum del dominio es legal: la flecha apunta hacia dentro."
+      ]
+    },
+    {
+      "id": "Dinero",
+      "nombre": "Dinero",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Value object",
+      "queHace": "Importe y moneda juntos, inmutable y comparable por valor. Su constructor compacto rechaza importes negativos y normaliza a 2 decimales, así que no puede existir un `Dinero` inválido. `sumar` exige la misma moneda y devuelve un `Dinero` nuevo.",
+      "depende": "Solo del JDK (`BigDecimal`, `Currency`). Es un `record` sin anotaciones: el mapper lo descompone en dos columnas, `precio_unitario` y `moneda`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/Dinero.java",
+      "fragmento": "public record Dinero(BigDecimal importe, Currency moneda) {\n    // ...\n    public Dinero {\n        Objects.requireNonNull(importe, \"El importe no puede ser nulo\");\n        Objects.requireNonNull(moneda, \"La moneda no puede ser nula\");\n        if (importe.signum() < 0) {\n            throw new IllegalArgumentException(\n                    \"El importe no puede ser negativo: \" + importe);\n        }\n        importe = importe.setScale(2, RoundingMode.HALF_EVEN);\n    }\n    // ...\n    public Dinero sumar(Dinero otro) {\n        exigirMismaMoneda(otro);\n        return new Dinero(importe.add(otro.importe), moneda);\n    }",
+      "claves": [
+        "Un `record` da inmutabilidad e igualdad por valor; como la escala se normaliza a 2 decimales, 10 y 10.00 son el mismo `Dinero`.",
+        "Se valida al nacer: quien recibe un `Dinero` no necesita volver a comprobarlo.",
+        "Operar devuelve otro objeto; nunca se modifica el original."
+      ]
+    },
+    {
+      "id": "Cantidad",
+      "nombre": "Cantidad",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Value object",
+      "queHace": "Unidades de una línea, siempre estrictamente positivas: `new Cantidad(0)` lanza `IllegalArgumentException`. Sustituye a un `int` suelto para que la regla «mayor que cero» esté en un único sitio y el compilador distinga una cantidad de cualquier otro número.",
+      "depende": "De nada más que Java. No lleva `@Min` de Bean Validation: esa anotación vive en el DTO `AnadirLineaRequest`, en el adaptador web.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/Cantidad.java",
+      "fragmento": "/** Cantidad de unidades de una linea. Siempre estrictamente positiva. */\npublic record Cantidad(int valor) {\n\n    public Cantidad {\n        if (valor <= 0) {\n            throw new IllegalArgumentException(\n                    \"La cantidad debe ser mayor que cero: \" + valor);\n        }\n    }\n\n    public static Cantidad de(int valor) {\n        return new Cantidad(valor);\n    }\n\n    public Cantidad sumar(Cantidad otra) {\n        return new Cantidad(this.valor + otra.valor);\n    }\n}",
+      "claves": [
+        "Doble validación a propósito: `@Min(1)` en el DTO da un 400 amable; `Cantidad` garantiza la regla venga de donde venga.",
+        "En la versión en capas `cantidad` es un `int` que «puede ser 0 o negativo: nadie lo valida aquí»."
+      ]
+    },
+    {
+      "id": "PedidoId",
+      "nombre": "PedidoId",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Value object de identidad",
+      "queHace": "Identidad del agregado: envuelve un `UUID`. `PedidoId.nuevo()` genera el identificador en el dominio, sin esperar a que la base de datos asigne uno, así que un `Pedido` tiene identidad desde que nace.",
+      "depende": "Solo de `java.util.UUID` y `Objects`. No sabe que en la tabla es la columna `id`: eso lo traduce el adaptador con `pedido.id().valor()`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/PedidoId.java",
+      "fragmento": "/** Identidad del agregado Pedido. Value object inmutable. */\npublic record PedidoId(UUID valor) {\n\n    public PedidoId {\n        Objects.requireNonNull(valor, \"El id del pedido no puede ser nulo\");\n    }\n\n    public static PedidoId nuevo() {\n        return new PedidoId(UUID.randomUUID());\n    }\n\n    public static PedidoId de(String valor) {\n        return new PedidoId(UUID.fromString(valor));\n    }\n    // ...\n}",
+      "claves": [
+        "Tipar los ids evita confundir un `PedidoId` con un `ClienteId` aunque ambos sean UUID.",
+        "El id lo genera el dominio, no un `@GeneratedValue`: por eso `PedidoJpaEntity` lleva `@Id` sin generador."
+      ]
+    },
+    {
+      "id": "Producto",
+      "nombre": "Producto",
+      "zona": "dominio",
+      "paquete": "domain.model",
+      "rol": "Record del dominio (dato del catálogo)",
+      "queHace": "El producto tal y como lo ve el contexto de Pedidos: id, nombre, precio y stock. Es lo que devuelve el puerto `CatalogoProductos`. Responde a la pregunta de negocio `hayStockPara(cantidad)`. No es una tabla de esta aplicación.",
+      "depende": "De `ProductoId`, `Dinero` y `Cantidad`. No conoce de dónde vienen sus datos: memoria, HTTP u otra base de datos.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/model/Producto.java",
+      "fragmento": "public record Producto(ProductoId id, String nombre, Dinero precio,\n                       int stock) {\n\n    public Producto {\n        Objects.requireNonNull(id, \"El id del producto no puede ser nulo\");\n        Objects.requireNonNull(nombre, \"El nombre no puede ser nulo\");\n        Objects.requireNonNull(precio, \"El precio no puede ser nulo\");\n        if (stock < 0) {\n            throw new IllegalArgumentException(\n                    \"El stock no puede ser negativo\");\n        }\n    }\n\n    public boolean hayStockPara(Cantidad cantidad) {\n        return stock >= cantidad.valor();\n    }\n}",
+      "claves": [
+        "El catálogo es otro sistema; `Producto` es nuestra traducción de sus datos a nuestro lenguaje.",
+        "Un adaptador HTTP convertiría el JSON remoto en este record; el resto de la aplicación no cambiaría."
+      ]
+    },
+    {
+      "id": "CalculadoraDePrecios",
+      "nombre": "CalculadoraDePrecios",
+      "zona": "dominio",
+      "paquete": "domain.service",
+      "rol": "Servicio de dominio",
+      "queHace": "Lógica de negocio que no pertenece de forma natural a una sola entidad: calcula los gastos de envío de un pedido (gratis desde 50 €; si no, 4,95 €). Sin estado y sin dependencias técnicas. Es un ejemplo del día 2: ningún caso de uso lo usa todavía.",
+      "depende": "De `Pedido` y `Dinero`, y de `BigDecimal`. No recibe puertos ni repositorios: un servicio de dominio trabaja con los objetos que le dan.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/service/CalculadoraDePrecios.java",
+      "fragmento": "import com.curso.pedidos.domain.model.Dinero;\nimport com.curso.pedidos.domain.model.Pedido;\n\nimport java.math.BigDecimal;\n// ...\npublic class CalculadoraDePrecios {\n\n    private static final BigDecimal UMBRAL_ENVIO_GRATIS =\n            new BigDecimal(\"50.00\");\n    private static final Dinero GASTOS_DE_ENVIO = Dinero.euros(\"4.95\");\n\n    public Dinero gastosDeEnvio(Pedido pedido) {\n        Dinero total = pedido.total();\n        if (total.importe().compareTo(UMBRAL_ENVIO_GRATIS) >= 0) {\n            return Dinero.cero(total.moneda());\n        }\n        return GASTOS_DE_ENVIO;\n    }\n}",
+      "claves": [
+        "No confundir con un servicio de aplicación: este **decide** reglas; el de aplicación **orquesta** puertos.",
+        "Vive en `domain.service`, no en `application.service`."
+      ]
+    },
+    {
+      "id": "PedidoConfirmado",
+      "nombre": "PedidoConfirmado",
+      "zona": "dominio",
+      "paquete": "domain.event",
+      "rol": "Evento de dominio",
+      "queHace": "Record inmutable que cuenta un hecho de negocio ya ocurrido: tal pedido se confirmó en tal instante. Lo crea `Pedido.confirmar()` y lo guarda en su lista de eventos; el servicio de aplicación lo extrae y lo publica por el puerto `PublicadorDeEventos`.",
+      "depende": "De `PedidoId`, de `Instant` y de la interfaz sellada `EventoDeDominio`. No extiende `ApplicationEvent` ni lleva anotaciones de Kafka o de Jackson.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/event/PedidoConfirmado.java",
+      "fragmento": "package com.curso.pedidos.domain.event;\n\nimport com.curso.pedidos.domain.model.PedidoId;\n\nimport java.time.Instant;\n\npublic record PedidoConfirmado(PedidoId pedidoId, Instant ocurridoEn)\n        implements EventoDeDominio {\n}",
+      "claves": [
+        "Se nombra en pasado: es un hecho, no una orden.",
+        "`EventoDeDominio` es `sealed`: solo permite `PedidoConfirmado`, `PedidoPagado` y `PedidoCancelado`.",
+        "El dominio crea el evento; no sabe quién lo publica ni por qué medio."
+      ]
+    },
+    {
+      "id": "TransicionDeEstadoInvalidaException",
+      "nombre": "TransicionDeEstadoInvalidaException",
+      "zona": "dominio",
+      "paquete": "domain.exception",
+      "rol": "Excepción de dominio",
+      "queHace": "Error de negocio con nombre: el pedido no puede pasar de un estado a otro. La lanza el agregado (`exigirEstado`, `cancelar`). Hereda de `PedidoException`, la base de todas las excepciones del dominio. No sabe nada de HTTP: el 409 lo decide `GlobalExceptionHandler`.",
+      "depende": "De `PedidoId` y `EstadoPedido`. Es una `RuntimeException` de Java puro, sin `@ResponseStatus` ni nada de Spring.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/domain/exception/TransicionDeEstadoInvalidaException.java",
+      "fragmento": "package com.curso.pedidos.domain.exception;\n\nimport com.curso.pedidos.domain.model.EstadoPedido;\nimport com.curso.pedidos.domain.model.PedidoId;\n\npublic class TransicionDeEstadoInvalidaException extends PedidoException {\n\n    public TransicionDeEstadoInvalidaException(\n            PedidoId id, EstadoPedido actual, EstadoPedido destino) {\n        super(\"El pedido \" + id + \" no puede pasar de \" + actual\n                + \" a \" + destino);\n    }\n}",
+      "claves": [
+        "El nombre de la clase explica la regla rota; en la versión en capas todo es `RuntimeException` o `IllegalStateException`.",
+        "Hermanas: `PedidoNoEncontradoException`, `ProductoNoEncontradoException` y `StockInsuficienteException`.",
+        "Un test puede afirmar `isInstanceOf(...)` en vez de comparar el texto del mensaje."
+      ]
+    },
+    {
+      "id": "PedidoRepository",
+      "nombre": "PedidoRepository",
+      "zona": "puerto-out",
+      "paquete": "application.port.out",
+      "rol": "Puerto de salida (driven)",
+      "queHace": "Interfaz que expresa lo que la aplicación necesita de la persistencia, en lenguaje de negocio: `guardar(Pedido)` y `buscarPorId(PedidoId)`. La define la aplicación y la implementa un adaptador. Es la inversión de dependencias: el servicio depende de esta interfaz, no de JPA.",
+      "depende": "Solo de `Pedido` y `PedidoId`. No extiende `JpaRepository` ni menciona entidades JPA, SQL o Spring Data.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/out/PedidoRepository.java",
+      "fragmento": "package com.curso.pedidos.application.port.out;\n\nimport com.curso.pedidos.domain.model.Pedido;\nimport com.curso.pedidos.domain.model.PedidoId;\n\nimport java.util.Optional;\n\n/** Puerto de salida (driven) con lenguaje de negocio: nada de JPA aquí. */\npublic interface PedidoRepository {\n\n    void guardar(Pedido pedido);\n\n    Optional<Pedido> buscarPorId(PedidoId id);\n}",
+      "claves": [
+        "Dos implementaciones reales: `PedidoPersistenceAdapter` (JPA) y el fake `InMemoryPedidoRepository` de los tests.",
+        "Habla de agregados (`Pedido`), no de filas: quien la implementa hace la traducción.",
+        "Solo tiene los métodos que algún caso de uso necesita: ni `findAll` ni `delete`.",
+        "No confundir con `PedidoJpaRepository`, que es un detalle interno del adaptador."
+      ]
+    },
+    {
+      "id": "CatalogoProductos",
+      "nombre": "CatalogoProductos",
+      "zona": "puerto-out",
+      "paquete": "application.port.out",
+      "rol": "Puerto de salida (driven)",
+      "queHace": "Interfaz hacia el catálogo de productos, que es otro sistema u otro bounded context. Un único método, `buscarPorId(ProductoId)`, que devuelve un `Producto` del dominio con su precio y su stock. La usa `AnadirLineaService`.",
+      "depende": "Solo de `Producto` y `ProductoId`. No dice si detrás hay un mapa en memoria, una llamada HTTP o una tabla.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/out/CatalogoProductos.java",
+      "fragmento": "package com.curso.pedidos.application.port.out;\n\nimport com.curso.pedidos.domain.model.Producto;\nimport com.curso.pedidos.domain.model.ProductoId;\n\nimport java.util.Optional;\n\n/** Puerto de salida hacia el catálogo (otro sistema / bounded context). */\npublic interface CatalogoProductos {\n\n    Optional<Producto> buscarPorId(ProductoId id);\n}",
+      "claves": [
+        "Hoy lo implementa `InMemoryCatalogoProductosAdapter`; cambiarlo por HTTP es escribir otro adaptador.",
+        "Nombre de negocio (`CatalogoProductos`), no técnico (`ProductoRestClient`).",
+        "En los tests lo implementa `FakeCatalogoProductos`."
+      ]
+    },
+    {
+      "id": "PublicadorDeEventos",
+      "nombre": "PublicadorDeEventos",
+      "zona": "puerto-out",
+      "paquete": "application.port.out",
+      "rol": "Puerto de salida (driven)",
+      "queHace": "Interfaz para difundir eventos de dominio: `publicar(List<EventoDeDominio>)`. Los servicios de confirmar y cancelar la llaman después de guardar. No dice nada del medio: eventos de Spring, Kafka o una tabla outbox son decisiones del adaptador.",
+      "depende": "Solo de `EventoDeDominio` y `List`. No importa `ApplicationEventPublisher` ni `KafkaTemplate`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/application/port/out/PublicadorDeEventos.java",
+      "fragmento": "package com.curso.pedidos.application.port.out;\n\nimport com.curso.pedidos.domain.event.EventoDeDominio;\n\nimport java.util.List;\n\n/** Puerto de salida para difundir eventos de dominio\n (Spring events, Kafka, outbox...). */\npublic interface PublicadorDeEventos {\n\n    void publicar(List<EventoDeDominio> eventos);\n}",
+      "claves": [
+        "Hoy lo implementa `SpringPublicadorDeEventosAdapter`; en los tests, `PublicadorDeEventosEnMemoria`, que solo guarda lo publicado en una lista.",
+        "Recibe una lista: el servicio le pasa todo lo que devuelve `pedido.extraerEventos()`.",
+        "Cambiar a Kafka no toca ni esta interfaz ni los servicios que la usan."
+      ]
+    },
+    {
+      "id": "PedidoPersistenceAdapter",
+      "nombre": "PedidoPersistenceAdapter",
+      "zona": "adaptador-out",
+      "paquete": "infrastructure.adapter.out.persistence",
+      "rol": "Adaptador de salida de persistencia (driven)",
+      "queHace": "Implementa el puerto `PedidoRepository` con Spring Data JPA. Al guardar busca la entidad JPA existente (o crea una nueva), copia sobre ella el estado del agregado con el mapper y la salva. Al buscar, convierte la entidad en un `Pedido` de dominio.",
+      "depende": "Del puerto `PedidoRepository`, de `Pedido` y `PedidoId`, de `PedidoJpaRepository`, del mapper y de Spring (`@Component`). No debe conocer el controlador ni ningún DTO web.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/out/persistence/PedidoPersistenceAdapter.java",
+      "fragmento": "@Component\npublic class PedidoPersistenceAdapter implements PedidoRepository {\n\n    private final PedidoJpaRepository jpaRepository;\n    private final PedidoPersistenceMapper mapper;\n    // ...\n    @Override\n    public void guardar(Pedido pedido) {\n        PedidoJpaEntity entity = jpaRepository.findById(pedido.id().valor())\n                .orElseGet(() -> new PedidoJpaEntity(pedido.id().valor()));\n        mapper.copiar(pedido, entity);\n        jpaRepository.save(entity);\n    }\n\n    @Override\n    public Optional<Pedido> buscarPorId(PedidoId id) {\n        return jpaRepository.findById(id.valor()).map(mapper::aDominio);\n    }\n}",
+      "claves": [
+        "`implements PedidoRepository`: en la salida, el adaptador implementa el puerto.",
+        "Recibe y devuelve `Pedido`; `PedidoJpaEntity` nunca sale de este paquete.",
+        "Aquí sí hay `@Component`: en infraestructura Spring es bienvenido.",
+        "Su nombre acaba en `Adapter`, y una regla de ArchUnit lo exige."
+      ]
+    },
+    {
+      "id": "PedidoPersistenceMapper",
+      "nombre": "PedidoPersistenceMapper",
+      "zona": "adaptador-out",
+      "paquete": "infrastructure.adapter.out.persistence",
+      "rol": "Mapper dominio ↔ JPA",
+      "queHace": "Traduce a mano en los dos sentidos: `aDominio` reconstruye el agregado con `Pedido.reconstituir(...)` y sus value objects; `copiar` vuelca el estado del agregado sobre una `PedidoJpaEntity`. Es el precio de tener dos modelos: código repetitivo a cambio de un dominio sin JPA.",
+      "depende": "De las clases del dominio (`Pedido`, `LineaPedido`, `Dinero`, `Cantidad`, los ids), de las entidades JPA de su paquete y de `@Component`. Solo lo usa `PedidoPersistenceAdapter`.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/out/persistence/PedidoPersistenceMapper.java",
+      "fragmento": "@Component\npublic class PedidoPersistenceMapper {\n    public Pedido aDominio(PedidoJpaEntity entity) {\n        // ...\n        return Pedido.reconstituir(new PedidoId(entity.getId()),\n                new ClienteId(entity.getClienteId()),\n                lineas, entity.getEstado(), entity.getCreadoEn());\n    }\n    // ...\n    public void copiar(Pedido pedido, PedidoJpaEntity entity) {\n        entity.setClienteId(pedido.clienteId().valor());\n        entity.setEstado(pedido.estado());\n        entity.setCreadoEn(pedido.creadoEn());\n        entity.getLineas().clear();\n        pedido.lineas().forEach(l -> entity.getLineas().add(\n                new LineaPedidoJpaEntity(\n                        l.productoId().sku(), l.cantidad().valor(),\n                        l.precioUnitario().importe(),\n                        l.precioUnitario().moneda().getCurrencyCode())));\n    }",
+      "claves": [
+        "Usa `reconstituir`, no `crear`: cargar de base de datos no debe generar eventos ni validar transiciones.",
+        "`Dinero` se parte en dos columnas (`precio_unitario`, `moneda`) y se recompone al leer.",
+        "Todo campo nuevo del pedido obliga a tocar este fichero: es el coste honesto del desacoplamiento."
+      ]
+    },
+    {
+      "id": "PedidoJpaEntity",
+      "nombre": "PedidoJpaEntity",
+      "zona": "adaptador-out",
+      "paquete": "infrastructure.adapter.out.persistence",
+      "rol": "Modelo de persistencia (entidad JPA)",
+      "queHace": "La clase que Hibernate mapea a la tabla `pedidos`: `@Entity`, `@Column`, `@Version` para bloqueo optimista, constructor vacío y setters. Todo lo que JPA exige y que no queremos en el dominio vive aquí. El dominio no sabe que existe.",
+      "depende": "De `jakarta.persistence` y del JDK; del dominio solo importa el enum `EstadoPedido`. No debe tener lógica de negocio ni anotaciones de Jackson: no es el JSON de la API.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/out/persistence/PedidoJpaEntity.java",
+      "fragmento": "@Entity\n@Table(name = \"pedidos\")\npublic class PedidoJpaEntity {\n\n    @Id\n    private UUID id;\n\n    @Column(name = \"cliente_id\", nullable = false)\n    private UUID clienteId;\n\n    @Enumerated(EnumType.STRING)\n    @Column(nullable = false, length = 20)\n    private EstadoPedido estado;\n\n    @Column(name = \"creado_en\", nullable = false)\n    private Instant creadoEn;\n\n    @Version\n    private Long version;\n    // ...",
+      "claves": [
+        "`PedidoJpaEntity` es la tabla; `Pedido` es el negocio. Renombrar una columna se queda en este fichero.",
+        "`@Id` sin `@GeneratedValue`: el UUID lo trae el dominio.",
+        "`@Version` es un detalle técnico de concurrencia: el agregado no tiene ese campo.",
+        "En la versión en capas, la clase equivalente (`PedidoEntity`) es a la vez tabla, modelo y JSON."
+      ]
+    },
+    {
+      "id": "PedidoJpaRepository",
+      "nombre": "PedidoJpaRepository",
+      "zona": "adaptador-out",
+      "paquete": "infrastructure.adapter.out.persistence",
+      "rol": "Repositorio Spring Data (detalle interno)",
+      "queHace": "Interfaz que extiende `JpaRepository`; Spring Data genera su implementación al arrancar. Da el acceso técnico a la tabla (`findById`, `save`). No es un puerto: es una herramienta que `PedidoPersistenceAdapter` usa por dentro.",
+      "depende": "De Spring Data JPA y de `PedidoJpaEntity`. Nadie de `application` ni de `domain` puede importarla; solo el adaptador de persistencia.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/out/persistence/PedidoJpaRepository.java",
+      "fragmento": "package com.curso.pedidos.infrastructure.adapter.out.persistence;\n\nimport org.springframework.data.jpa.repository.JpaRepository;\n\nimport java.util.UUID;\n\n/** Repositorio Spring Data: detalle técnico,\n oculto tras PedidoPersistenceAdapter. */\npublic interface PedidoJpaRepository\n        extends JpaRepository<PedidoJpaEntity, UUID> {\n}",
+      "claves": [
+        "Error clásico: llamarlo puerto «porque es una interfaz». El puerto es `PedidoRepository`.",
+        "Trabaja con `PedidoJpaEntity` y `UUID`, no con `Pedido` y `PedidoId`.",
+        "Hereda decenas de métodos (`findAll`, `deleteAll`…) que el puerto no expone a la aplicación."
+      ]
+    },
+    {
+      "id": "InMemoryCatalogoProductosAdapter",
+      "nombre": "InMemoryCatalogoProductosAdapter",
+      "zona": "adaptador-out",
+      "paquete": "infrastructure.adapter.out.catalogo",
+      "rol": "Adaptador de salida del catálogo (en memoria)",
+      "queHace": "Implementa el puerto `CatalogoProductos` con un mapa fijo de cuatro productos (uno, `MONITOR-27`, sin stock para provocar el 409). Es un adaptador de producción provisional: permite tener la aplicación funcionando antes de que exista el servicio de catálogo real.",
+      "depende": "Del puerto `CatalogoProductos`, de `Producto`, `ProductoId` y `Dinero`, y de `@Component`. No lo conoce ningún servicio: solo ven el puerto.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/out/catalogo/InMemoryCatalogoProductosAdapter.java",
+      "fragmento": "@Component\npublic class InMemoryCatalogoProductosAdapter implements CatalogoProductos {\n\n    private final Map<ProductoId, Producto> productos = Stream.of(\n                    new Producto(new ProductoId(\"LIBRO-DDD\"),\n                            \"Domain-Driven Design (Evans)\",\n                            Dinero.euros(\"45.00\"), 10),\n                    // ...\n            .collect(Collectors.toUnmodifiableMap(\n                    Producto::id, Function.identity()));\n\n    @Override\n    public Optional<Producto> buscarPorId(ProductoId id) {\n        return Optional.ofNullable(productos.get(id));\n    }\n}",
+      "claves": [
+        "Decisión técnica aplazada: se empieza en memoria y se sustituye por HTTP sin tocar dominio ni aplicación.",
+        "Vive en `src/main` y es un bean; no es un doble de test (ese es `FakeCatalogoProductos`).",
+        "Devuelve `Optional`: «no existe» es una respuesta normal, no un `null`."
+      ]
+    },
+    {
+      "id": "SpringPublicadorDeEventosAdapter",
+      "nombre": "SpringPublicadorDeEventosAdapter",
+      "zona": "adaptador-out",
+      "paquete": "infrastructure.adapter.out.events",
+      "rol": "Adaptador de salida de eventos (driven)",
+      "queHace": "Implementa el puerto `PublicadorDeEventos` con el `ApplicationEventPublisher` de Spring: deja traza en el log y publica cada evento dentro del proceso. Cualquier `@EventListener` puede reaccionar. Aquí, y solo aquí, se sabe que los eventos viajan con Spring.",
+      "depende": "Del puerto `PublicadorDeEventos`, de `EventoDeDominio`, de Spring (`ApplicationEventPublisher`, `@Component`) y de SLF4J. Ni el dominio ni los servicios lo importan.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/adapter/out/events/SpringPublicadorDeEventosAdapter.java",
+      "fragmento": "import com.curso.pedidos.application.port.out.PublicadorDeEventos;\nimport com.curso.pedidos.domain.event.EventoDeDominio;\n// ...\nimport org.springframework.context.ApplicationEventPublisher;\nimport org.springframework.stereotype.Component;\n// ...\n@Component\npublic class SpringPublicadorDeEventosAdapter implements PublicadorDeEventos {\n    // ...\n    private final ApplicationEventPublisher publisher;\n    // ...\n    @Override\n    public void publicar(List<EventoDeDominio> eventos) {\n        eventos.forEach(evento -> {\n            log.info(\"Evento de dominio publicado: {}\", evento);\n            publisher.publishEvent(evento);\n        });\n    }\n}",
+      "claves": [
+        "Publica el propio record de dominio como evento de Spring: sirve porque no sale del proceso.",
+        "Un adaptador de Kafka convertiría el evento a un mensaje propio en vez de serializar el objeto de dominio.",
+        "Se ejecuta dentro de la transacción del caso de uso; publicar fuera del proceso con garantías es el patrón outbox (día 6)."
+      ]
+    },
+    {
+      "id": "InMemoryPedidoRepository",
+      "nombre": "InMemoryPedidoRepository",
+      "zona": "adaptador-out",
+      "paquete": "application.service.fakes (src/test)",
+      "rol": "Fake de test del puerto PedidoRepository",
+      "queHace": "Doble de test, no código de producción: implementa el mismo puerto `PedidoRepository` que el adaptador JPA, pero con un `HashMap`. Permite ejecutar los casos de uso reales sin Spring ni base de datos. Vive en `src/test` y nunca se despliega.",
+      "depende": "Del puerto `PedidoRepository`, de `Pedido` y `PedidoId`, y de `java.util`. Ni Spring ni JPA: por eso los tests que lo usan tardan milisegundos.",
+      "fichero": "code/pedidos-hexagonal/src/test/java/com/curso/pedidos/application/service/fakes/InMemoryPedidoRepository.java",
+      "fragmento": "/** Fake en memoria del puerto de salida:\n más legible y robusto que un mock. */\npublic class InMemoryPedidoRepository implements PedidoRepository {\n\n    private final Map<PedidoId, Pedido> pedidos = new HashMap<>();\n\n    @Override\n    public void guardar(Pedido pedido) {\n        pedidos.put(pedido.id(), pedido);\n    }\n\n    @Override\n    public Optional<Pedido> buscarPorId(PedidoId id) {\n        return Optional.ofNullable(pedidos.get(id));\n    }\n\n    public int cuantos() {\n        return pedidos.size();\n    }\n}",
+      "claves": [
+        "Que exista demuestra que el puerto está bien diseñado: se puede implementar sin ninguna tecnología.",
+        "Guarda la misma instancia de `Pedido`: no necesita mapper ni entidad.",
+        "Un fake tiene comportamiento real simplificado; un mock solo graba y verifica llamadas.",
+        "`cuantos()` es un método extra solo para las aserciones del test."
+      ]
+    },
+    {
+      "id": "BeanConfiguration",
+      "nombre": "BeanConfiguration",
+      "zona": "config",
+      "paquete": "infrastructure.config",
+      "rol": "Composition root (cableado)",
+      "queHace": "Único sitio del código de producción donde se hace `new` de los servicios de aplicación y se les pasan los adaptadores como puertos. Además envuelve cada caso de uso en una `TransactionTemplate` mediante una lambda. Gracias a esta clase, dominio y aplicación no llevan ni una anotación de Spring.",
+      "depende": "De los puertos de entrada y de salida, de los cinco servicios concretos, de `java.time.Clock` y de Spring. No importa ningún adaptador: Spring se los entrega como puertos. Es la excepción deliberada a la regla de dependencias, y la regla `cebolla` de ArchUnit la ignora a propósito.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/infrastructure/config/BeanConfiguration.java",
+      "fragmento": "@Configuration\npublic class BeanConfiguration {\n\n    @Bean\n    Clock clock() {\n        return Clock.systemUTC();\n    }\n    // ...\n    @Bean\n    ConfirmarPedidoUseCase confirmarPedidoUseCase(\n            PedidoRepository pedidoRepository,\n            PublicadorDeEventos publicadorDeEventos,\n            TransactionTemplate transactionTemplate) {\n        ConfirmarPedidoUseCase service = new ConfirmarPedidoService(\n                pedidoRepository, publicadorDeEventos);\n        return command -> transactionTemplate.executeWithoutResult(\n                status -> service.ejecutar(command));\n    }\n    // ...\n}",
+      "claves": [
+        "Es la única clase de `src/main` que nombra a los `XxxService` concretos.",
+        "Los parámetros de los `@Bean` son puertos; Spring inyecta el adaptador que los implementa.",
+        "La transacción cubre el caso de uso entero: cargar, modificar, guardar y publicar eventos.",
+        "Alternativa pragmática: `@Service` y `@Transactional` en los servicios, aceptando Spring en la aplicación."
+      ]
+    },
+    {
+      "id": "PedidosApplication",
+      "nombre": "PedidosApplication",
+      "zona": "config",
+      "paquete": "com.curso.pedidos (raíz)",
+      "rol": "Punto de arranque de Spring Boot",
+      "queHace": "La clase `main`. `@SpringBootApplication` activa la autoconfiguración y el escaneo de componentes desde el paquete raíz: así se descubren el controlador, los adaptadores `@Component` y `BeanConfiguration`. No cablea nada a mano ni declara beans.",
+      "depende": "Solo de Spring Boot. No importa clases de negocio, puertos ni adaptadores: los encuentra por escaneo.",
+      "fichero": "code/pedidos-hexagonal/src/main/java/com/curso/pedidos/PedidosApplication.java",
+      "fragmento": "package com.curso.pedidos;\n\nimport org.springframework.boot.SpringApplication;\nimport org.springframework.boot.autoconfigure.SpringBootApplication;\n\n@SpringBootApplication\npublic class PedidosApplication {\n\n    public static void main(String[] args) {\n        SpringApplication.run(PedidosApplication.class, args);\n    }\n}",
+      "claves": [
+        "Está en el paquete raíz para que el escaneo cubra `infrastructure` entero.",
+        "Los servicios de aplicación no tienen anotaciones: el escaneo no los ve; los registra `BeanConfiguration`.",
+        "En la versión en capas, la clase equivalente declara además un bean `RestTemplate` «porque sí»."
+      ]
+    },
+    {
+      "id": "BaseDeDatos",
+      "nombre": "Base de datos (H2 / PostgreSQL)",
+      "zona": "externo",
+      "rol": "Sistema externo conducido (driven)",
+      "queHace": "Guarda las tablas `pedidos` y `lineas_pedido`. En la demo es H2 en memoria con el esquema creado por Flyway (`V1__crear_tablas_pedidos.sql`); en producción sería PostgreSQL. Solo habla con ella el adaptador de persistencia.",
+      "claves": [
+        "Lado derecho del hexágono: «uso». La aplicación la alcanza a través del puerto `PedidoRepository`.",
+        "`ddl-auto=validate`: Hibernate no crea el esquema, solo comprueba que `PedidoJpaEntity` encaja con lo que creó Flyway."
+      ]
+    },
+    {
+      "id": "BusEventosSpring",
+      "nombre": "Bus de eventos de Spring",
+      "zona": "externo",
+      "rol": "Sistema externo conducido (driven)",
+      "queHace": "El `ApplicationEventPublisher` de Spring: reparte cada evento, dentro del mismo proceso, a los `@EventListener` que estén escuchando. Es el destino actual de los eventos de dominio; mañana podría ser Kafka o una tabla outbox sin que la aplicación lo note.",
+      "claves": [
+        "Es tecnología: por eso queda fuera, detrás del puerto `PublicadorDeEventos`.",
+        "En `PedidosE2ETest` se comprueba con `@RecordApplicationEvents` que llega exactamente un `PedidoConfirmado`."
+      ]
+    }
+  ],
+  "flujos": [
+    {
+      "id": "crear-pedido",
+      "titulo": "Crear un pedido (HTTP → 201)",
+      "resumen": "Un `POST /api/pedidos` entra por el adaptador web, cruza el puerto de entrada, el dominio crea el agregado y el adaptador de persistencia lo guarda. Fíjate en cuántas veces cambia de forma el dato: JSON → DTO → command → `Pedido` → entidad JPA → fila.",
+      "pasos": [
+        {
+          "nodo": "ClienteHttp",
+          "accion": "Envía `POST /api/pedidos` con el id del cliente en JSON",
+          "detalle": "El actor inicia la conversación. Solo conoce el contrato HTTP: una ruta y un cuerpo con `clienteId`. No sabe nada de casos de uso ni de tablas.",
+          "dato": "JSON con clienteId"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Valida el DTO y lo traduce a un command",
+          "detalle": "Jackson convierte el JSON en `CrearPedidoRequest` y `@Valid` comprueba el formato (`@NotNull`). El controlador traduce: envuelve el UUID en un `ClienteId` y construye `CrearPedidoCommand`. A partir de aquí ya no hay HTTP: viajan tipos del dominio.",
+          "dato": "CrearPedidoRequest → CrearPedidoCommand"
+        },
+        {
+          "nodo": "CrearPedidoUseCase",
+          "accion": "Recibe el command a través del puerto de entrada",
+          "detalle": "El controlador llama a `crearPedido.ejecutar(command)` contra la interfaz. Lo que Spring le inyectó es la lambda de `BeanConfiguration`, que abre una transacción y delega en el servicio. El controlador no se entera de ninguna de las dos cosas.",
+          "dato": "CrearPedidoCommand"
+        },
+        {
+          "nodo": "CrearPedidoService",
+          "accion": "Pide al dominio un pedido nuevo",
+          "detalle": "El servicio orquesta, no decide: llama a `Pedido.crear(command.clienteId(), clock)`. Le pasa su `Clock` para que la fecha de creación sea controlable en los tests.",
+          "dato": "ClienteId"
+        },
+        {
+          "nodo": "Pedido",
+          "accion": "La factoría crea el agregado en `BORRADOR` y sin líneas",
+          "detalle": "La regla «un pedido nuevo nace en borrador y vacío» vive en `Pedido.crear`. El constructor es privado: un pedido nuevo solo puede nacer por esta factoría (`reconstituir` queda para rehidratar los que ya están guardados).",
+          "dato": "Pedido"
+        },
+        {
+          "nodo": "PedidoId",
+          "accion": "Genera la identidad con `PedidoId.nuevo()`",
+          "detalle": "El identificador nace en el dominio (un UUID aleatorio), no en la base de datos. Por eso el pedido tiene identidad antes de guardarse y el servicio puede devolver el id sin leer nada de vuelta.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "PedidoRepository",
+          "accion": "El servicio llama a `guardar(pedido)` en el puerto de salida",
+          "detalle": "`CrearPedidoService` solo conoce esta interfaz. No sabe si detrás hay JPA, un mapa en memoria o un fichero: es la inversión de dependencias en acción.",
+          "dato": "Pedido"
+        },
+        {
+          "nodo": "PedidoPersistenceAdapter",
+          "accion": "Implementa `guardar`: busca o crea la entidad JPA",
+          "detalle": "El adaptador llama a `findById` (un `SELECT`); como el pedido es nuevo, no hay fila y crea `new PedidoJpaEntity(id)`. Recibe un objeto de dominio y se encarga él de traducirlo a tecnología.",
+          "dato": "Pedido"
+        },
+        {
+          "nodo": "PedidoPersistenceMapper",
+          "accion": "Copia el estado del agregado sobre la entidad",
+          "detalle": "`copiar(pedido, entity)` vuelca cliente, estado, fecha y líneas. Es el mapeo dominio → JPA: código repetitivo, pero mantiene `Pedido` libre de `@Entity`, setters y constructor vacío.",
+          "dato": "Pedido → PedidoJpaEntity"
+        },
+        {
+          "nodo": "PedidoJpaEntity",
+          "accion": "Lleva los datos con la forma de la tabla",
+          "detalle": "Es el modelo de persistencia: columnas `cliente_id`, `estado`, `creado_en` y `version`. Existe solo dentro del adaptador; ni el servicio ni el dominio la ven nunca.",
+          "dato": "PedidoJpaEntity"
+        },
+        {
+          "nodo": "PedidoJpaRepository",
+          "accion": "Ejecuta `save(entity)` con Spring Data",
+          "detalle": "La interfaz técnica que genera Spring Data. El adaptador la usa por dentro; no es un puerto y la aplicación no la conoce. `save` deja la entidad en el contexto de persistencia: todavía no hay `INSERT`.",
+          "dato": "PedidoJpaEntity"
+        },
+        {
+          "nodo": "CrearPedidoService",
+          "accion": "Devuelve el `PedidoId` a quien lo llamó",
+          "detalle": "El caso de uso termina con `return pedido.id()`. Devuelve lo mínimo: un value object, no el agregado ni la entidad. No necesita leer nada de vuelta porque el id nació en el dominio.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "BaseDeDatos",
+          "accion": "Inserta la fila en `pedidos` al confirmarse la transacción",
+          "detalle": "Cuando el servicio retorna, termina la lambda de `BeanConfiguration` y `TransactionTemplate` hace commit: es entonces cuando Hibernate lanza el `INSERT`. Si algo hubiera fallado antes, no quedaría nada guardado.",
+          "dato": "Fila de la tabla pedidos"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Responde `201 Created` con `Location` y el id",
+          "detalle": "El adaptador traduce de vuelta: del `PedidoId` saca el UUID, monta la cabecera `Location` y el DTO `PedidoCreadoResponse`. Decidir que crear es un 201 es cosa del adaptador web, no de la aplicación.",
+          "dato": "PedidoCreadoResponse"
+        }
+      ]
+    },
+    {
+      "id": "confirmar-pedido",
+      "titulo": "Confirmar un pedido (con eventos)",
+      "resumen": "`POST /api/pedidos/{id}/confirmacion`: el servicio carga el agregado; el agregado decide si puede confirmarse y anota un evento; el servicio lo guarda y, solo después, extrae el evento y lo publica por el puerto de salida. Todo en una única transacción. La regla vive en un solo sitio: `Pedido.confirmar()`.",
+      "pasos": [
+        {
+          "nodo": "ClienteHttp",
+          "accion": "Envía `POST /api/pedidos/{id}/confirmacion`",
+          "detalle": "Petición sin cuerpo: basta el id en la ruta. El cliente pide una acción de negocio («confirma»), no un cambio de campo («pon el estado a CONFIRMADO»).",
+          "dato": "UUID del pedido en la ruta"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Traduce la ruta a un `ConfirmarPedidoCommand`",
+          "detalle": "Convierte el `UUID` de la ruta en un `PedidoId` y crea el command. No consulta el repositorio ni mira el estado del pedido: eso no le corresponde a un adaptador de entrada.",
+          "dato": "ConfirmarPedidoCommand"
+        },
+        {
+          "nodo": "ConfirmarPedidoUseCase",
+          "accion": "Entra en la aplicación por el puerto de entrada",
+          "detalle": "La llamada pasa por la lambda de `BeanConfiguration`, que abre una transacción con `TransactionTemplate` y delega en `ConfirmarPedidoService`. Todo lo que sigue (cargar, confirmar, guardar, publicar) ocurre dentro de esa única transacción.",
+          "dato": "ConfirmarPedidoCommand"
+        },
+        {
+          "nodo": "ConfirmarPedidoService",
+          "accion": "Pide el pedido al puerto de salida",
+          "detalle": "Primer paso del patrón de un caso de uso: cargar el agregado. Si no existe lanza `PedidoNoEncontradoException`, una excepción de dominio que el adaptador web convertirá en 404.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "PedidoRepository",
+          "accion": "Recibe `buscarPorId(PedidoId)`",
+          "detalle": "El servicio habla con la interfaz en lenguaje de negocio. Quién responde lo decidió el cableado: aquí, el adaptador JPA.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "PedidoPersistenceAdapter",
+          "accion": "Lee la entidad JPA con `findById`",
+          "detalle": "Saca el UUID del `PedidoId` y consulta con `PedidoJpaRepository`. Obtiene una `PedidoJpaEntity` con sus líneas: datos con forma de tabla, todavía sin comportamiento.",
+          "dato": "PedidoJpaEntity"
+        },
+        {
+          "nodo": "PedidoPersistenceMapper",
+          "accion": "Reconstruye el agregado con `Pedido.reconstituir`",
+          "detalle": "`aDominio` crea los value objects (`Dinero`, `Cantidad`, ids) y rehidrata el `Pedido`. Usa `reconstituir` y no `crear`: cargar no es un hecho de negocio, así que no valida transiciones ni genera eventos.",
+          "dato": "PedidoJpaEntity → Pedido"
+        },
+        {
+          "nodo": "Pedido",
+          "accion": "`confirmar()` comprueba las reglas y cambia el estado",
+          "detalle": "Aquí se decide. El agregado exige estar en `BORRADOR` y tener al menos una línea; si no, lanza una excepción de dominio. Si todo va bien pasa a `CONFIRMADO`. El servicio solo ha dicho `pedido.confirmar()`.",
+          "dato": "Pedido en estado CONFIRMADO"
+        },
+        {
+          "nodo": "PedidoConfirmado",
+          "accion": "El agregado anota el evento en su lista interna",
+          "detalle": "Dentro de `confirmar()`: `eventos.add(new PedidoConfirmado(id, clock.instant()))`. El dominio registra el hecho pero no lo publica: no conoce Spring ni ningún bus.",
+          "dato": "PedidoConfirmado"
+        },
+        {
+          "nodo": "ConfirmarPedidoService",
+          "accion": "Guarda el agregado con `pedidoRepository.guardar(pedido)`",
+          "detalle": "Tercer paso del patrón (cargar, pedir al dominio, guardar, publicar): persistir el estado nuevo antes de avisar a nadie. El servicio sigue sin saber que existe una tabla.",
+          "dato": "Pedido"
+        },
+        {
+          "nodo": "PedidoPersistenceAdapter",
+          "accion": "Vuelca el agregado sobre la entidad existente y la salva",
+          "detalle": "Vuelve a pedir la `PedidoJpaEntity` con `findById` (ya está gestionada en esta transacción), el mapper copia encima el estado nuevo y el adaptador llama a `save`. El `UPDATE` del estado, con control de `@Version`, llegará a la base de datos al cerrar la transacción.",
+          "dato": "Pedido → PedidoJpaEntity"
+        },
+        {
+          "nodo": "ConfirmarPedidoService",
+          "accion": "Extrae los eventos del agregado y los entrega al puerto",
+          "detalle": "`publicadorDeEventos.publicar(pedido.extraerEventos())`: quien extrae y entrega es el servicio, no el agregado ni el repositorio. `extraerEventos()` devuelve los pendientes y vacía la lista, así que no se publican dos veces. Si `confirmar()` hubiera fallado no se llegaría aquí: no hay evento sin cambio.",
+          "dato": "Lista con un PedidoConfirmado"
+        },
+        {
+          "nodo": "PublicadorDeEventos",
+          "accion": "Recibe la lista de eventos de dominio",
+          "detalle": "Otro puerto de salida: «necesito difundir estos hechos». La aplicación no sabe si el medio es Spring, Kafka o una tabla outbox.",
+          "dato": "Lista de EventoDeDominio"
+        },
+        {
+          "nodo": "SpringPublicadorDeEventosAdapter",
+          "accion": "Publica cada evento con `ApplicationEventPublisher`",
+          "detalle": "El adaptador traduce «publicar» a la tecnología concreta: escribe una traza en el log y llama a `publisher.publishEvent(evento)`.",
+          "dato": "PedidoConfirmado"
+        },
+        {
+          "nodo": "BusEventosSpring",
+          "accion": "Entrega el evento a los listeners del proceso",
+          "detalle": "Spring llama a cada `@EventListener` de forma síncrona, todavía dentro de la transacción y antes del commit. Hoy el proyecto no tiene ninguno; mañana uno podría enviar un email o avisar a almacén sin que quien confirma lo conozca: los eventos desacoplan.",
+          "dato": "PedidoConfirmado"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Responde `204 No Content`",
+          "detalle": "Termina la lambda, `TransactionTemplate` hace commit (ahora sí se ejecuta el `UPDATE`) y el control vuelve al controlador. Un comando no devuelve datos: si el cliente quiere ver el pedido, hará un `GET`."
+        }
+      ]
+    },
+    {
+      "id": "consultar-pedido",
+      "titulo": "Consultar un pedido (lectura)",
+      "resumen": "`GET /api/pedidos/{id}`: una lectura no modifica nada ni publica eventos. El agregado se carga, se convierte en un modelo de lectura (`PedidoDetalle`) y el adaptador web lo convierte en su DTO. Si el pedido no existe, la excepción de dominio se traduce a un 404.",
+      "pasos": [
+        {
+          "nodo": "ClienteHttp",
+          "accion": "Envía `GET /api/pedidos/{id}`",
+          "detalle": "Una consulta: no cambia el estado del sistema. Por eso va por `GET` y por un puerto distinto del de los comandos.",
+          "dato": "UUID del pedido en la ruta"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Convierte el UUID en `PedidoId` y llama al puerto de lectura",
+          "detalle": "`consultarPedido.consultar(new PedidoId(id))`. El controlador no accede al repositorio aunque «solo sea leer»: toda conversación entra por un puerto de entrada.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "ConsultarPedidoQuery",
+          "accion": "Recibe la consulta en el puerto de entrada",
+          "detalle": "La lambda de `BeanConfiguration` la envuelve en una transacción de solo lectura (`readOnlyTransactionTemplate`) y delega en `ConsultarPedidoService`.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "ConsultarPedidoService",
+          "accion": "Busca el pedido por el puerto de salida",
+          "detalle": "Reutiliza el mismo `PedidoRepository` que los comandos: `pedidoRepository.buscarPorId(pedidoId)`.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "PedidoPersistenceAdapter",
+          "accion": "Pide la entidad JPA con `findById`",
+          "detalle": "`jpaRepository.findById(id.valor())` devolverá la `PedidoJpaEntity` con sus líneas, o un `Optional` vacío si el pedido no existe.",
+          "dato": "UUID"
+        },
+        {
+          "nodo": "BaseDeDatos",
+          "accion": "Devuelve las filas de `pedidos` y `lineas_pedido`",
+          "detalle": "La base de datos solo conoce filas y columnas. Fíjate en que `total` no es una columna: no se guarda, se calcula.",
+          "dato": "Filas → PedidoJpaEntity"
+        },
+        {
+          "nodo": "PedidoPersistenceMapper",
+          "accion": "Convierte la entidad en el agregado `Pedido`",
+          "detalle": "`aDominio` reconstruye líneas, cantidades e importes como value objects. Hacia dentro del hexágono solo cruza el objeto de dominio.",
+          "dato": "PedidoJpaEntity → Pedido"
+        },
+        {
+          "nodo": "LineaPedido",
+          "accion": "Cada línea calcula su subtotal",
+          "detalle": "`subtotal()` multiplica el precio unitario por la cantidad con `Dinero.multiplicar`. El resultado es otro `Dinero`: importe y moneda viajan siempre juntos.",
+          "dato": "Dinero"
+        },
+        {
+          "nodo": "Pedido",
+          "accion": "Calcula su total sumando los subtotales de las líneas",
+          "detalle": "`PedidoDetalle.desde(pedido)` pregunta al agregado: `pedido.total()` suma los subtotales con `Dinero::sumar`. El cálculo es una regla de negocio y vive en el dominio, no en el servicio ni en el controlador.",
+          "dato": "Dinero"
+        },
+        {
+          "nodo": "ConsultarPedidoQuery",
+          "accion": "Devuelve un `PedidoDetalle`, no el agregado",
+          "detalle": "El servicio aplica `PedidoDetalle::desde`: un record de datos planos. El adaptador web recibe datos que no puede mutar; no tiene a mano `confirmar()` ni `cancelar()`.",
+          "dato": "PedidoDetalle"
+        },
+        {
+          "nodo": "PedidoResponse",
+          "accion": "Se construye con `PedidoResponse.desde(detalle)`",
+          "detalle": "El adaptador web convierte el modelo de lectura en su propio DTO. Parece duplicado, pero separa dos contratos: lo que la aplicación ofrece y lo que la API promete a sus clientes.",
+          "dato": "PedidoDetalle → PedidoResponse"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Devuelve el DTO y Spring lo serializa a JSON con un 200",
+          "detalle": "Jackson serializa el record tal cual, sin anotaciones. La forma del JSON la fija `PedidoResponse`, no la tabla ni el agregado.",
+          "dato": "JSON del pedido"
+        },
+        {
+          "nodo": "GlobalExceptionHandler",
+          "accion": "Si el pedido no existe, traduce la excepción a un 404",
+          "detalle": "Camino alternativo: el servicio lanza `PedidoNoEncontradoException` y este `@RestControllerAdvice` la convierte en un `ProblemDetail` con estado 404. La aplicación dijo «no existe»; el adaptador decidió el código HTTP.",
+          "dato": "ProblemDetail (404)"
+        }
+      ]
+    },
+    {
+      "id": "test-con-fakes",
+      "titulo": "El mismo caso de uso desde un test",
+      "resumen": "`PedidoServicesTest` confirma un pedido sin Spring, sin HTTP y sin base de datos. El actor es un test JUnit y la salida son fakes en memoria. El servicio y el dominio que se ejecutan son exactamente los mismos que en producción: solo cambia lo que hay enchufado a los puertos.",
+      "pasos": [
+        {
+          "nodo": "TestJUnit",
+          "accion": "En `setUp()` crea los fakes y los servicios con `new`",
+          "detalle": "`new ConfirmarPedidoService(repository, publicador)`: el test hace de composition root. Es posible porque el servicio es Java plano y recibe interfaces por constructor. No hay `@SpringBootTest` ni `@Autowired`.",
+          "dato": "Fakes en memoria"
+        },
+        {
+          "nodo": "InMemoryPedidoRepository",
+          "accion": "Ocupa el lugar del adaptador JPA",
+          "detalle": "Implementa el mismo puerto `PedidoRepository` con un `HashMap`. Para el servicio es indistinguible del adaptador real: solo ve la interfaz."
+        },
+        {
+          "nodo": "CrearPedidoService",
+          "accion": "El test prepara el escenario creando un pedido real",
+          "detalle": "No fabrica datos a mano ni inserta filas: usa el propio caso de uso (`crearPedido.ejecutar(...)`), que guarda el pedido en el fake y devuelve su id.",
+          "dato": "PedidoId"
+        },
+        {
+          "nodo": "AnadirLineaService",
+          "accion": "El test añade una línea con el caso de uso real",
+          "detalle": "`anadirLinea.ejecutar(new AnadirLineaCommand(id, LIBRO, Cantidad.de(1)))`. Hace falta porque un pedido vacío no se puede confirmar: la invariante del dominio también rige dentro del test.",
+          "dato": "AnadirLineaCommand"
+        },
+        {
+          "nodo": "CatalogoProductos",
+          "accion": "El servicio pregunta precio y stock al puerto del catálogo",
+          "detalle": "Detrás del puerto hay un `FakeCatalogoProductos` con un libro de 45 € y 10 unidades. El servicio pregunta igual que lo haría a un catálogo remoto: solo conoce la interfaz.",
+          "dato": "Producto"
+        },
+        {
+          "nodo": "TestJUnit",
+          "accion": "Llama a `confirmarPedido.ejecutar(new ConfirmarPedidoCommand(id))`",
+          "detalle": "El test ocupa el sitio del controlador: construye el mismo command y llama al mismo método. No hay JSON, ni ruta, ni `MockMvc`.",
+          "dato": "ConfirmarPedidoCommand"
+        },
+        {
+          "nodo": "ConfirmarPedidoUseCase",
+          "accion": "El contrato es el mismo que usa el controlador",
+          "detalle": "El test invoca directamente a `ConfirmarPedidoService`, que implementa este puerto. No hay lambda transaccional por medio: aquí no hay transacciones porque no hay base de datos.",
+          "dato": "ConfirmarPedidoCommand"
+        },
+        {
+          "nodo": "ConfirmarPedidoService",
+          "accion": "Ejecuta el mismo código que en producción",
+          "detalle": "Cargar, `confirmar()`, guardar y publicar. No cambia ni una línea respecto al flujo HTTP: el servicio no sabe que está dentro de un test."
+        },
+        {
+          "nodo": "InMemoryPedidoRepository",
+          "accion": "Devuelve el pedido desde su mapa",
+          "detalle": "`buscarPorId` hace `Optional.ofNullable(pedidos.get(id))`. Sin SQL, sin mapper y sin `PedidoJpaEntity`: entrega la misma instancia de `Pedido` que se guardó.",
+          "dato": "Pedido"
+        },
+        {
+          "nodo": "Pedido",
+          "accion": "`confirmar()` aplica las reglas de negocio de verdad",
+          "detalle": "El dominio no está simulado: se ejecutan las invariantes reales. Si el pedido estuviera vacío, el test vería la excepción de dominio (lo comprueba `noPublicaNadaSiLaReglaDeNegocioFalla`).",
+          "dato": "Pedido en estado CONFIRMADO"
+        },
+        {
+          "nodo": "PedidoConfirmado",
+          "accion": "El agregado genera el evento",
+          "detalle": "Igual que en producción: el evento se acumula dentro del `Pedido` hasta que el servicio lo extrae.",
+          "dato": "PedidoConfirmado"
+        },
+        {
+          "nodo": "InMemoryPedidoRepository",
+          "accion": "`guardar` hace un `put` en el mapa",
+          "detalle": "Persistir en el fake es una línea. El servicio ha llamado a `pedidoRepository.guardar(pedido)` exactamente igual que con JPA.",
+          "dato": "Pedido"
+        },
+        {
+          "nodo": "PublicadorDeEventos",
+          "accion": "Los eventos van a un publicador falso que los guarda en una lista",
+          "detalle": "`PublicadorDeEventosEnMemoria` implementa el puerto y acumula lo publicado. No hay bus de Spring: nada sale del proceso del test.",
+          "dato": "Lista con un PedidoConfirmado"
+        },
+        {
+          "nodo": "TestJUnit",
+          "accion": "Comprueba el estado final y el evento publicado",
+          "detalle": "Afirma que la consulta devuelve `CONFIRMADO` y que `publicador.publicados()` contiene un único `PedidoConfirmado` de ese pedido. Verifica el resultado observable, no qué métodos se llamaron."
+        }
+      ]
+    },
+    {
+      "id": "arranque",
+      "titulo": "El arranque: quién cablea qué",
+      "resumen": "Antes de la primera petición, Spring monta el hexágono. `PedidosApplication` dispara el escaneo, los adaptadores se registran solos con `@Component` y `BeanConfiguration` crea a mano los servicios de aplicación, pasándoles los adaptadores como puertos. El orden es lógico, no cronológico exacto.",
+      "pasos": [
+        {
+          "nodo": "PedidosApplication",
+          "accion": "`main` llama a `SpringApplication.run(...)`",
+          "detalle": "`@SpringBootApplication` activa la autoconfiguración y el escaneo de componentes desde `com.curso.pedidos`. La clase no nombra ninguna pieza de negocio: todo se descubre."
+        },
+        {
+          "nodo": "BaseDeDatos",
+          "accion": "Flyway crea el esquema y Hibernate lo valida",
+          "detalle": "La autoconfiguración prepara la conexión, Flyway ejecuta `V1__crear_tablas_pedidos.sql` y, con `ddl-auto=validate`, Hibernate comprueba que `PedidoJpaEntity` encaja con las tablas. Si no encaja, la aplicación no arranca."
+        },
+        {
+          "nodo": "PedidoJpaRepository",
+          "accion": "Spring Data genera la implementación del repositorio",
+          "detalle": "Nadie escribe la clase: Spring Data crea un proxy para la interfaz. Es un detalle de infraestructura que solo usará el adaptador de persistencia."
+        },
+        {
+          "nodo": "PedidoPersistenceAdapter",
+          "accion": "El escaneo registra los adaptadores de salida `@Component`",
+          "detalle": "`PedidoPersistenceAdapter` (con su mapper), `InMemoryCatalogoProductosAdapter` y `SpringPublicadorDeEventosAdapter` quedan como beans. Cada uno implementa un puerto de salida, así que Spring puede inyectarlos donde se pida esa interfaz."
+        },
+        {
+          "nodo": "BeanConfiguration",
+          "accion": "Declara el `Clock` y las dos `TransactionTemplate`",
+          "detalle": "Piezas técnicas compartidas: el reloj que recibirá `CrearPedidoService`, una plantilla transaccional normal y otra de solo lectura para la consulta."
+        },
+        {
+          "nodo": "BeanConfiguration",
+          "accion": "Hace `new ConfirmarPedidoService(pedidoRepository, publicadorDeEventos)`",
+          "detalle": "Los parámetros del método `@Bean` son de tipo puerto. Spring busca un bean que implemente cada interfaz y encuentra los adaptadores. Es el único punto donde se unen el servicio concreto y el adaptador concreto.",
+          "dato": "Adaptadores vistos como puertos"
+        },
+        {
+          "nodo": "ConfirmarPedidoService",
+          "accion": "Nace como objeto Java plano, sin anotaciones",
+          "detalle": "Como no lleva `@Service`, el escaneo no lo ve: existe porque `BeanConfiguration` lo instancia. Recibe por constructor dos interfaces y no sabe qué clase hay detrás de cada una."
+        },
+        {
+          "nodo": "ConfirmarPedidoUseCase",
+          "accion": "El bean que se registra es una lambda transaccional",
+          "detalle": "`command -> transactionTemplate.executeWithoutResult(status -> service.ejecutar(command))`. Como el puerto es una interfaz funcional, el decorador transaccional es una lambda. Lo mismo se repite con los otros cuatro puertos de entrada; la consulta usa la plantilla de solo lectura.",
+          "dato": "Bean de tipo ConfirmarPedidoUseCase"
+        },
+        {
+          "nodo": "PedidoController",
+          "accion": "Recibe por constructor los cinco puertos de entrada",
+          "detalle": "El escaneo encuentra el `@RestController` y Spring le inyecta las cinco lambdas. El controlador declara interfaces; nunca ve un `XxxService` ni un adaptador de salida."
+        },
+        {
+          "nodo": "GlobalExceptionHandler",
+          "accion": "Queda registrado como traductor global de errores",
+          "detalle": "El `@RestControllerAdvice` también se descubre por escaneo. A partir de ahora, cualquier excepción de dominio que escape de un controlador sale como `ProblemDetail`."
+        },
+        {
+          "nodo": "ClienteHttp",
+          "accion": "Ya puede llamar a `http://localhost:8080/api/pedidos`",
+          "detalle": "El hexágono está montado: adaptadores por fuera, puertos en la frontera, dominio en el centro. Cambiar un adaptador por otro es cambiar qué bean implementa un puerto, no tocar los servicios."
+        }
+      ]
+    }
+  ],
+  "legacy": [
+    {
+      "id": "PedidoControllerLegacy",
+      "nombre": "PedidoController",
+      "capa": "controller",
+      "queHace": "Expone `/api/pedidos` (crear, obtener, confirmar y cancelar). Recibe y devuelve directamente `PedidoEntity`, valida a mano, arregla la relación JPA de las líneas y, para confirmar y cancelar, consulta él mismo el repositorio y aplica reglas de negocio.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/controller/PedidoController.java",
+      "problemas": [
+        "Inyecta `PedidoRepository` y va directo a la base de datos: `obtener` y `cancelar` ni pasan por el servicio, y `confirmar` carga él mismo el pedido antes de llamarlo.",
+        "Lógica de negocio en el controlador: el descuento de Black Friday (multiplica el total por 0.90 en noviembre si hay más de 3 líneas) y la comprobación de `\"CANCELADO\"`.",
+        "`cancelar` hace `setEstado(\"CANCELADO\")` y `save` sin ninguna regla: cancela aunque el pedido esté `ENVIADO`. Si el id no existe, `findById(id).get()` acaba en un 500.",
+        "El JSON de entrada y de salida es `PedidoEntity`: la tabla es el contrato de la API. `obtener` responde 200 con el cuerpo vacío si el pedido no existe.",
+        "`catch (Exception e)` devuelve un 500 con `e.getMessage()`: filtra mensajes internos al cliente.",
+        "Usa `LocalDate.now()` e `Instant.now()` directamente: se comporta distinto según el mes y no se puede probar de forma determinista."
+      ]
+    },
+    {
+      "id": "PedidoServiceLegacy",
+      "nombre": "PedidoService",
+      "capa": "service",
+      "queHace": "Clase de casi 300 líneas que lo hace todo: calcula precios y total al guardar, confirma y cobra (stock, estado, llamada HTTP a la pasarela, email, puntos de fidelización), reembolsa, reintenta cobros, genera informes de ventas y exporta CSV.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/service/PedidoService.java",
+      "problemas": [
+        "`@Transactional` en toda la clase: el cobro con `RestTemplate` y el email SMTP ocurren dentro de la transacción de base de datos. Si el pago se rechaza hay rollback, pero el cargo puede haberse hecho.",
+        "Mezcla reglas de negocio con JPA, HTTP (`HttpHeaders`, `postForEntity`), configuración (`@Value` de `pagos.url` y `pagos.apiKey`) y el HTML del email.",
+        "El estado es un `String` comparado a mano; conviven `\"CONFIRMADO\"` y `\"confirmado\"`, y `reintentarCobrosPendientes` pone `\"BORRADOR\"` como «truco para pasar la validación».",
+        "En `guardar`, el precio que envía el cliente solo se sustituye si viene a `null`: quien mande `precioUnitario` fija su propio precio.",
+        "Todos los errores son `RuntimeException` o `IllegalStateException`: solo se distinguen por el texto del mensaje.",
+        "Probar una sola regla obliga a simular dos repositorios, la pasarela (`RestTemplate`) y el email, o a levantar todo el contexto. Nadie lo ha hecho: el único test del proyecto es `contextLoads`."
+      ]
+    },
+    {
+      "id": "EmailServiceLegacy",
+      "nombre": "EmailService",
+      "capa": "service",
+      "queHace": "Envía un email HTML con `JavaMailSender`. Lo llama `PedidoService` al confirmar y al reembolsar un pedido.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/service/EmailService.java",
+      "problemas": [
+        "No hay abstracción de negocio («notificar la confirmación»): el servicio de pedidos decide asunto, destinatario y HTML, y depende de una clase concreta atada a SMTP.",
+        "Su firma lanza `MessagingException` de `jakarta.mail`: la tecnología se cuela en quien lo llama, que acaba haciendo `catch (Exception e)`.",
+        "Se invoca dentro de la transacción de `PedidoService`: un SMTP lento mantiene abierta la conexión a la base de datos y, si falla, el error se traga con `log.error`."
+      ]
+    },
+    {
+      "id": "PedidoEntityLegacy",
+      "nombre": "PedidoEntity",
+      "capa": "entity",
+      "queHace": "Entidad JPA de la tabla `pedidos` que hace además de modelo de negocio y de JSON de la API. Guarda cliente, email, estado, total, moneda, referencia de pago, token de tarjeta y líneas, con getters y setters públicos para todo.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/entity/PedidoEntity.java",
+      "problemas": [
+        "Tres contratos en una clase: esquema SQL (`@Entity`), JSON de la API (`@JsonIgnore`, `@JsonManagedReference`) y modelo de negocio. Cualquier cambio en uno afecta a los otros dos.",
+        "Modelo anémico: solo datos y setters. Ninguna regla la protege; cualquiera puede hacer `setEstado(\"ENVIADO\")` o `setTotal(...)`.",
+        "`estado` es un `String` libre y `total` un dato derivado que «se calcula... a veces».",
+        "`@JsonIgnore` sobre `tokenTarjeta` es un parche añadido «tras un incidente»: por defecto, todo campo nuevo queda expuesto en la API.",
+        "Como también es el cuerpo del `POST`, el cliente puede enviar campos que no debería decidir él, como `referenciaPago` o `moneda`."
+      ]
+    },
+    {
+      "id": "LineaPedidoEntityLegacy",
+      "nombre": "LineaPedidoEntity",
+      "capa": "entity",
+      "queHace": "Entidad JPA de `lineas_pedido`, con relación bidireccional hacia `PedidoEntity`. También viaja tal cual en el JSON de la API.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/entity/LineaPedidoEntity.java",
+      "problemas": [
+        "`cantidad` es un `int` que puede ser 0 o negativo: nadie lo valida.",
+        "`@JsonBackReference` junto a `@ManyToOne`: una anotación de Jackson en la entidad para que la relación bidireccional no provoque un bucle al serializar.",
+        "`precioUnitario` tiene setter público y llega en el JSON de entrada: de ahí que el cliente pueda fijar el precio.",
+        "La relación obliga al controlador a hacer `l.setPedido(pedido)` en cada línea: un detalle de JPA resuelto en la capa web."
+      ]
+    },
+    {
+      "id": "ProductoEntityLegacy",
+      "nombre": "ProductoEntity",
+      "capa": "entity",
+      "queHace": "Entidad JPA de la tabla `productos`: SKU, nombre, precio y stock. El catálogo es una tabla más de la misma base de datos, cargada con `data.sql`, y el servicio de pedidos lee y escribe en ella directamente.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/entity/ProductoEntity.java",
+      "problemas": [
+        "El stock se modifica desde `PedidoService` con `prod.setStock(prod.getStock() - l.getCantidad())`: puede quedar negativo y la regla no vive en ningún objeto.",
+        "Catálogo y pedidos están acoplados por la base de datos: no existe una frontera (un puerto) que permita llevarse el catálogo a otro servicio.",
+        "Anémica: `precio` es un `BigDecimal` sin moneda y con setter público."
+      ]
+    },
+    {
+      "id": "PedidoRepositoryLegacy",
+      "nombre": "PedidoRepository",
+      "capa": "repository",
+      "queHace": "Interfaz de Spring Data (`JpaRepository` de `PedidoEntity`). La inyectan directamente tanto el servicio como el controlador.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/repository/PedidoRepository.java",
+      "problemas": [
+        "No es un puerto: es tecnología. Quien la usa depende de Spring Data y de `PedidoEntity`, y tiene a mano `findAll`, `deleteAll` y todo lo demás.",
+        "`findByEstado(String)` distingue mayúsculas: por eso los reintentos consultan `\"CONFIRMADO\"` y también `\"confirmado\"`.",
+        "La capa de negocio depende de ella: la flecha apunta del servicio hacia la persistencia, justo lo que el hexágono invierte.",
+        "Se llama igual que el futuro puerto de salida: en la migración del día 8 se renombra a `PedidoJpaRepository` antes de definir los puertos."
+      ]
+    },
+    {
+      "id": "ProductoRepositoryLegacy",
+      "nombre": "ProductoRepository",
+      "capa": "repository",
+      "queHace": "Interfaz de Spring Data sobre `ProductoEntity`, con una consulta derivada `findBySku`. Es la forma en que `PedidoService` consulta precios y modifica el stock.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/repository/ProductoRepository.java",
+      "problemas": [
+        "`findBySku` devuelve `null` si no existe, sin `Optional`: `guardar` lo comprueba, pero `confirmarYCobrar` no, y un producto borrado acaba en `NullPointerException`.",
+        "Sirve para leer el catálogo y para escribir el stock (`save`): dos responsabilidades de sistemas distintos detrás de la misma interfaz técnica.",
+        "Devuelve entidades JPA al servicio: cambiar el origen del catálogo obliga a reescribir `PedidoService`."
+      ]
+    },
+    {
+      "id": "ConstantesLegacy",
+      "nombre": "Constantes",
+      "capa": "util",
+      "queHace": "Clase de constantes con los nombres de los estados, la moneda por defecto, el prefijo de referencia y algunos números. Ninguna otra clase del proyecto la usa.",
+      "fichero": "code/pedidos-legacy/src/main/java/com/curso/pedidos/util/Constantes.java",
+      "problemas": [
+        "El código sigue escribiendo los literales a mano (`\"BORRADOR\"`, `\"PAGADO\"`, `\"PED-\"`): las constantes no protegen de nada.",
+        "Los estados deberían ser un tipo del modelo (un `enum` como `EstadoPedido`), no cadenas en un paquete `util`.",
+        "`MAX_REINTENTOS_PAGO = 3` existe, pero el bucle de reintentos usa un `3` literal: conocimiento duplicado que puede divergir.",
+        "Un paquete `util` es un cajón de sastre: agrupa por tipo de clase, no por lo que significa para el negocio."
+      ]
+    }
+  ],
+  "cambios": [
+    {
+      "id": "renombrar-columna",
+      "titulo": "Renombrar una columna de la tabla de pedidos",
+      "descripcion": "El equipo de datos pide que la columna `creado_en` de la tabla `pedidos` pase a llamarse `fecha_alta`. El negocio no cambia y la API tampoco debería cambiar.",
+      "moraleja": "El número de ficheros puede coincidir; lo que cambia es qué es ese fichero. En el hexágono es un modelo que solo sirve a la persistencia. En capas es a la vez tabla, modelo y contrato de la API, y un cambio de base de datos puede romper a los clientes.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "PedidoJpaEntity",
+            "porque": "Es el único sitio que nombra la columna: basta cambiar `@Column(name = \"creado_en\")`. El atributo Java puede seguir llamándose `creadoEn`."
+          }
+        ],
+        "nota": "Pieza nueva: una migración Flyway `V2` con el `ALTER TABLE`. El mapper no cambia porque usa getters, no nombres de columna. Con `ddl-auto=validate`, si entidad y esquema no coinciden la aplicación no arranca: el error se ve al momento. Dominio, puertos, servicios y API, intactos."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoEntityLegacy",
+            "porque": "No tiene ningún `@Column`: la columna sale del nombre del atributo `creadoEn`. Hay que añadir la anotación o renombrar el atributo, y esta misma clase es también el JSON de la API."
+          }
+        ],
+        "nota": "Empate en ficheros si te limitas a añadir `@Column` (y aquí ni hay migración: el esquema lo crea Hibernate con `create-drop`). El riesgo: tabla y JSON son la misma clase. Si renombras el atributo, cambia el campo `creadoEn` de la API y hay que tocar `PedidoController` y `PedidoService` (informe y CSV)."
+      }
+    },
+    {
+      "id": "cambiar-motor-bd",
+      "titulo": "Pasar de JPA relacional a MongoDB",
+      "descripcion": "Se decide abandonar la base de datos relacional y JPA: los pedidos pasan a guardarse como documentos en MongoDB. (Cambiar H2 por PostgreSQL es casi solo configuración en las dos versiones; lo que duele de verdad es dejar JPA.)",
+      "moraleja": "«La base de datos es un detalle» solo es verdad si hay un puerto delante. En el hexágono el cambio se queda en un paquete de adaptadores y en el cableado; en capas alcanza a las entidades, que son también el modelo de negocio y el JSON de la API, y llega hasta el controlador.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "PedidoPersistenceAdapter",
+            "porque": "Se reescribe, o se sustituye por otro adaptador que implemente el mismo puerto `PedidoRepository`, ahora con un repositorio de Mongo."
+          },
+          {
+            "id": "PedidoPersistenceMapper",
+            "porque": "Deja de traducir a entidades JPA: pasa a convertir entre `Pedido` y el documento."
+          },
+          {
+            "id": "PedidoJpaEntity",
+            "porque": "Desaparece junto con `LineaPedidoJpaEntity`; las sustituye una clase documento con las líneas embebidas."
+          },
+          {
+            "id": "PedidoJpaRepository",
+            "porque": "Es Spring Data JPA: se reemplaza por un repositorio de Spring Data MongoDB."
+          },
+          {
+            "id": "BeanConfiguration",
+            "porque": "Sus `TransactionTemplate` piden un `PlatformTransactionManager` y Spring Boot no configura ninguno para Mongo: hay que declarar un `MongoTransactionManager`, aquí o en otra clase de configuración."
+          }
+        ],
+        "nota": "Todo lo afectado está en `adapter.out.persistence`, más el cableado. Sobra la migración Flyway, y el id no depende de la base de datos: lo genera el dominio. Dominio, puertos, servicios, controlador y tests con fakes no se tocan; `PedidoPersistenceAdapterTest` se reescribe y `PedidosE2ETest` necesita un Mongo."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoEntityLegacy",
+            "porque": "Sus anotaciones JPA (`@Entity`, `@OneToMany`) se cambian por las de Mongo y `@GeneratedValue` desaparece: Mongo no genera un `UUID`, hay que asignarlo a mano. Y sigue siendo el JSON de la API."
+          },
+          {
+            "id": "LineaPedidoEntityLegacy",
+            "porque": "La relación bidireccional `@ManyToOne` y su `@JsonBackReference` dejan de tener sentido: la línea pasa a ir embebida en el pedido."
+          },
+          {
+            "id": "ProductoEntityLegacy",
+            "porque": "Al dejar JPA también migra: es `@Entity`, con un id `IDENTITY` que en Mongo no existe. Si se quedara en una base relacional, pedido y stock ya no compartirían transacción."
+          },
+          {
+            "id": "PedidoRepositoryLegacy",
+            "porque": "Extiende `JpaRepository`: hay que cambiarla por un repositorio de Mongo."
+          },
+          {
+            "id": "ProductoRepositoryLegacy",
+            "porque": "Extiende `JpaRepository`, igual que la anterior: migra junto con la tabla `productos`."
+          },
+          {
+            "id": "PedidoControllerLegacy",
+            "porque": "Hace `l.setPedido(pedido)` para arreglar la relación bidireccional de JPA. Al embeber las líneas esa referencia desaparece y el método `crear` deja de compilar: persistencia resuelta en la capa web."
+          }
+        ],
+        "nota": "`PedidoService` puede compilar sin cambios, pero su rollback de stock y estado pasa a depender de un `MongoTransactionManager` que alguien debe declarar, y sin tests eso se descubre en producción. Parte de la diferencia es de alcance: aquí el catálogo vive en la misma base de datos."
+      }
+    },
+    {
+      "id": "formato-json",
+      "titulo": "Cambiar el formato JSON de la respuesta",
+      "descripcion": "Los clientes piden que, al consultar un pedido, `estado` se llame `status` y que `total` y `moneda` vayan agrupados en un objeto `importe`. La tabla y las reglas de negocio no cambian.",
+      "moraleja": "La API es un contrato con terceros y la tabla es un detalle interno: cambian por motivos distintos y a ritmos distintos. Un DTO propio en el adaptador de entrada permite mover uno sin tocar el otro.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "PedidoResponse",
+            "porque": "Es el record que define la forma del JSON. Se cambian sus componentes y el método `desde(PedidoDetalle)`, que sigue recibiendo los mismos datos de la aplicación."
+          }
+        ],
+        "nota": "Nada más en `src/main`: el controlador sigue haciendo `PedidoResponse.desde(...)`. Se actualizan las aserciones `jsonPath` de `PedidoControllerTest` y `PedidosE2ETest`. `PedidoDetalle`, `Pedido` y `PedidoJpaEntity` no se enteran."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoEntityLegacy",
+            "porque": "El JSON es la entidad: el atajo es llenar la clase JPA de anotaciones de Jackson (`@JsonProperty`, `@JsonIgnore`) y añadirle un `getImporte()` que no es columna. Cambia a la vez el cuerpo del `POST` y las cuatro respuestas."
+          }
+        ],
+        "nota": "Empate en ficheros: uno en cada lado. La diferencia es el efecto lateral y lo que acaba dentro de la entidad. Para cambiar solo el `GET` sin tocarla hay que crear un DTO de respuesta y mapear en `PedidoController`: es empezar a construir el adaptador web que no existe."
+      }
+    },
+    {
+      "id": "segunda-entrada",
+      "titulo": "Confirmar pedidos también desde mensajería",
+      "descripcion": "Además del endpoint REST, los pedidos deben poder confirmarse al recibir un mensaje en una cola (o desde un comando de consola para soporte). Mismas reglas, misma transacción y mismos eventos.",
+      "moraleja": "Un caso de uso detrás de un puerto de entrada puede ser conducido por cualquier actor: REST, mensajería, consola o un test. Si la lógica vive en el controlador, pertenece a HTTP y cada entrada nueva obliga a duplicarla o a moverla.",
+      "hexagonal": {
+        "afectados": [],
+        "nota": "Ninguna pieza del mapa se modifica. Se crea un adaptador de entrada nuevo (un listener en `adapter.in.messaging`) que construye el command y llama al mismo bean `ConfirmarPedidoUseCase`: hereda transacción y eventos. Fuera del mapa: declarar el paquete en la regla `cebolla` de ArchUnit y traducir sus errores."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoControllerLegacy",
+            "porque": "Parte de «confirmar» vive aquí: buscar el pedido, rechazar los cancelados con un 409 y aplicar el descuento de Black Friday. Hay que sacarlo del controlador para poder reutilizarlo."
+          },
+          {
+            "id": "PedidoServiceLegacy",
+            "porque": "`confirmarYCobrar` recibe una `PedidoEntity` ya cargada y no aplica el descuento: hay que mover ahí la carga y el descuento, o crear un método nuevo que parta del id."
+          }
+        ],
+        "nota": "Si el listener nuevo llama a `confirmarYCobrar` tal cual, se salta el descuento de Black Friday y el pedido cancelado falla con otro error; si copia el código del controlador, hay dos sitios que mantener. Además de crear el listener, antes hay que refactorizar sin tests."
+      }
+    },
+    {
+      "id": "regla-confirmar",
+      "titulo": "Nueva regla de negocio al confirmar",
+      "descripcion": "Negocio decide que no se puede confirmar un pedido cuyo total sea inferior a 10 €. Debe cumplirse siempre, se confirme desde donde se confirme.",
+      "moraleja": "Una regla de negocio nueva debería tocar el dominio y nada más. Si para añadir un `if` hay que leer un método que cobra, envía emails y abre transacciones, el negocio vive en el sitio equivocado.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "Pedido",
+            "porque": "La regla es una invariante del agregado: un `if` más en `confirmar()` que consulta `total()` y lanza una excepción de dominio, junto a «no se confirma un pedido vacío»."
+          }
+        ],
+        "nota": "Con lanzar `PedidoException`, el `GlobalExceptionHandler` ya responde 422 sin tocarlo. Opcional: una subclase nueva con nombre propio en `domain.exception`. El test es uno más en `PedidoTest`: Java puro, milisegundos. Servicio, controlador y persistencia no cambian."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoServiceLegacy",
+            "porque": "Las comprobaciones «pedido vacío» y «estado `BORRADOR`» están dentro de `confirmarYCobrar`, el método que también cobra y envía el email. La regla nueva se añade ahí."
+          }
+        ],
+        "nota": "Mismo número de ficheros; cambia lo que rodea al `if`. El controlador aplica antes el descuento de noviembre sobre `total` y convierte la excepción en un 500: para un 4xx hay que tocarlo también. `reintentarCobrosPendientes` vuelve a pasar por la regla. Y probarla exige simular repositorios, pasarela y SMTP."
+      }
+    },
+    {
+      "id": "catalogo-http",
+      "titulo": "Sustituir el catálogo en memoria por un servicio HTTP",
+      "descripcion": "El catálogo pasa a ser un microservicio aparte. Precio y stock de cada producto se consultan por HTTP en lugar de leerse de un mapa en memoria (o, en la versión en capas, de la tabla `productos`).",
+      "moraleja": "Un puerto de salida con nombre de negocio convierte «cambiar de proveedor» en «escribir otro adaptador». Sin puerto, el detalle técnico (una entidad JPA y su repositorio) está incrustado en la lógica y sustituirlo es reescribirla.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "InMemoryCatalogoProductosAdapter",
+            "porque": "Se retira (o se deja solo para un perfil de desarrollo): no puede haber dos beans que implementen `CatalogoProductos`, porque `BeanConfiguration` pide ese puerto por tipo."
+          }
+        ],
+        "nota": "Pieza nueva: un `HttpCatalogoProductosAdapter` que implementa `CatalogoProductos` y traduce el JSON remoto a `Producto`. `AnadirLineaService` no cambia. Avisos: la llamada HTTP queda dentro de la transacción que abre `BeanConfiguration`, y `PedidosE2ETest` necesita un doble del servicio remoto."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoServiceLegacy",
+            "porque": "Usa `productoRepository.findBySku` en `guardar`, `confirmarYCobrar` y `reembolsar`, trabaja con `ProductoEntity` y escribe el stock con `save`. Hay que cambiar los tres métodos."
+          },
+          {
+            "id": "ProductoRepositoryLegacy",
+            "porque": "Es un `JpaRepository` sobre una tabla que deja de existir en esta aplicación."
+          },
+          {
+            "id": "ProductoEntityLegacy",
+            "porque": "Deja de ser una entidad JPA; como mucho sobrevive como DTO del JSON remoto."
+          }
+        ],
+        "nota": "Además de leer, el servicio descuenta y devuelve stock escribiendo en la tabla: ahora serían llamadas remotas dentro de una transacción ya sobrecargada. Parte de la diferencia es de alcance: la versión hexagonal de referencia solo comprueba el stock, no lo descuenta."
+      }
+    },
+    {
+      "id": "eventos-kafka",
+      "titulo": "Publicar los eventos en Kafka",
+      "descripcion": "Otros sistemas (almacén, facturación) necesitan enterarse de que un pedido se ha confirmado o cancelado. Los eventos deben salir a un topic de Kafka en lugar de quedarse dentro del proceso.",
+      "moraleja": "El dominio dice qué ha pasado; el adaptador decide por dónde se cuenta. Cambiar de medio de transporte es un asunto de infraestructura, siempre que los eventos nazcan en el dominio y salgan por un puerto.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "SpringPublicadorDeEventosAdapter",
+            "porque": "Se sustituye: deja de ser el bean que implementa `PublicadorDeEventos` (o convive detrás de un adaptador compuesto, si se quieren los dos medios)."
+          }
+        ],
+        "nota": "Pieza nueva: un `KafkaPublicadorDeEventosAdapter` que convierte cada `EventoDeDominio` en un mensaje con formato propio; el dominio sigue sin Jackson. Servicios, `Pedido` y puerto, intactos. `PedidosE2ETest` deja de ver el evento de Spring. Para no publicar si la transacción falla después: outbox (día 6)."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoServiceLegacy",
+            "porque": "No existen eventos: confirmar llama directamente a `emailService.enviar`. Hay que inyectar `KafkaTemplate` y construir y enviar el mensaje dentro de `confirmarYCobrar`, en plena transacción."
+          },
+          {
+            "id": "PedidoControllerLegacy",
+            "porque": "La cancelación se hace aquí, con `setEstado` y `save` contra el repositorio, sin pasar por el servicio: para publicar «pedido cancelado» también hay que tocar el controlador."
+          }
+        ],
+        "nota": "Antes de publicar hay que inventar los eventos: el pedido se confirma en el servicio y se cancela en el controlador. El servicio suma otra dependencia técnica. Y la tentación es serializar `PedidoEntity` como mensaje: sería a la vez tabla, JSON de la API y contrato del topic."
+      }
+    },
+    {
+      "id": "campo-nuevo",
+      "titulo": "Añadir un campo nuevo al pedido (aquí gana capas)",
+      "descripcion": "El cliente puede indicar una dirección de envío al crear el pedido. Hay que recibirla en el `POST`, guardarla y devolverla en el `GET`. No lleva ninguna regla de negocio: es un dato que atraviesa todas las capas.",
+      "moraleja": "El hexágono no es gratis: separar modelos se paga en mapeo cada vez que un dato cruza todas las fronteras. Compensa cuando hay reglas de negocio e integraciones que proteger; para un CRUD que solo mueve campos, las capas son más baratas y más honestas.",
+      "hexagonal": {
+        "afectados": [
+          {
+            "id": "PedidoController",
+            "porque": "Tiene que leer el campo de `CrearPedidoRequest` y pasarlo al construir `CrearPedidoCommand`."
+          },
+          {
+            "id": "CrearPedidoUseCase",
+            "porque": "El record `CrearPedidoCommand` gana un componente."
+          },
+          {
+            "id": "CrearPedidoService",
+            "porque": "Debe pasar el dato nuevo a `Pedido.crear(...)`."
+          },
+          {
+            "id": "Pedido",
+            "porque": "Campo nuevo, parámetro en el constructor privado, en `crear` y en `reconstituir`, y su método de acceso."
+          },
+          {
+            "id": "PedidoPersistenceMapper",
+            "porque": "Hay que mapear el campo en los dos sentidos: `aDominio` y `copiar`."
+          },
+          {
+            "id": "PedidoJpaEntity",
+            "porque": "Atributo nuevo con su `@Column`, su getter y su setter."
+          },
+          {
+            "id": "ConsultarPedidoQuery",
+            "porque": "El record `PedidoDetalle` y su método `desde(pedido)` tienen que incluirlo."
+          },
+          {
+            "id": "PedidoResponse",
+            "porque": "El JSON de salida gana el campo, y `desde(detalle)` lo copia."
+          },
+          {
+            "id": "TestJUnit",
+            "porque": "`PedidoServicesTest` construye `CrearPedidoCommand` a mano: deja de compilar hasta que se le pasa el dato nuevo."
+          }
+        ],
+        "nota": "Nueve piezas del mapa, más el DTO `CrearPedidoRequest`, una migración Flyway nueva y el resto de tests que construyen esos records. Son cambios mecánicos y el compilador te guía (un record sin su argumento no compila), pero son muchos ficheros para un solo dato."
+      },
+      "capas": {
+        "afectados": [
+          {
+            "id": "PedidoEntityLegacy",
+            "porque": "Un atributo con getter y setter, y ya está: Hibernate crea la columna (`ddl-auto=create-drop`) y Jackson lo lee en el `POST` y lo escribe en el `GET`, porque la entidad es tabla, modelo y JSON a la vez."
+          }
+        ],
+        "nota": "Un fichero. Es la misma propiedad que hace daño en los otros cambios: como todo campo se acepta y se expone por defecto, `tokenTarjeta` acabó en el JSON y hubo que taparlo con `@JsonIgnore` «tras un incidente». Aquí, sin reglas de por medio, juega a favor."
+      }
+    }
+  ]
+}

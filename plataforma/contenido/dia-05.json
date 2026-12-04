@@ -1,0 +1,1794 @@
+{
+  "dia": 5,
+  "titulo": "Testing en arquitecturas desacopladas",
+  "subtitulo": "Qué se prueba en cada anillo del hexágono, con qué doble y en qué tipo de test, para que cada regla se compruebe una sola vez y en el sitio más barato.",
+  "mantra": "Si no puedes probar tu dominio sin arrancar Spring, no tienes un hexágono: tienes un monolito con carpetas bonitas.",
+  "conceptos": [
+    {
+      "id": "d5-mapa-tests",
+      "titulo": "Cada anillo del hexágono tiene su tipo de test",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Cada anillo del hexágono se prueba con el test más barato que sirva. La frontera entre anillos, el puerto, es el sitio donde se colocan los dobles de test.",
+      "detalle": [
+        "**Dominio y aplicación**: tests unitarios en milisegundos, sin Spring ni Docker. El dominio no necesita dobles; el caso de uso usa el dominio real y dobla sus puertos de salida.",
+        "**Adaptadores**: el de entrada, con un slice `@WebMvcTest` (solo la parte web) y el caso de uso doblado. El de salida, contra la tecnología real: un PostgreSQL en Docker, con Testcontainers.",
+        "**Sistema**: unos pocos tests end-to-end prueban que las piezas encajan, y ArchUnit vigila que las dependencias sigan apuntando hacia dentro."
+      ],
+      "trampa": "Probar una regla del dominio con `@SpringBootTest`: segundos de arranque para comprobar un `if`, y si falla no sabes si fue el dominio, el JSON o la transacción.",
+      "mantra": "Si no puedes probar tu dominio sin arrancar Spring, no tienes un hexágono: tienes un monolito con carpetas bonitas.",
+      "fuente": "docs/day-05/00-README.md"
+    },
+    {
+      "id": "d5-doble-en-el-puerto",
+      "titulo": "El doble de test vive en el puerto",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "Un doble de test es otra implementación de un puerto, hecha para el test. Como el caso de uso recibe sus puertos por constructor (DIP), el test le pasa el doble en lugar del adaptador real.",
+      "detalle": [
+        "Se doblan los **puertos de salida**, porque detrás hay I/O: un **fake** en memoria para el repositorio y un **espía** (spy) que apunta lo que se publica o se notifica.",
+        "**Nunca se mockea el dominio.** `Pedido` y `Dinero` son rápidos y deterministas: se usan reales. El test sigue siendo unitario, porque la unidad es un comportamiento, no una clase.",
+        "El puerto es la **costura** por donde se corta el sistema. Si el servicio dependiera de `PedidoPersistenceAdapter`, no habría por dónde cortar: probarlo exigiría la base de datos."
+      ],
+      "ejemplo": {
+        "titulo": "El servicio se monta a mano, con new y sin Spring",
+        "codigo": "var repositorio = new InMemoryPedidoRepository();   // fake\nvar publicador = new PublicadorDeEventosEspia();    // espía\n// notificador: otro espía escrito a mano\nvar servicio = new ConfirmarPedidoService(\n        repositorio, publicador, notificador,\n        Clock.fixed(AHORA, ZoneOffset.UTC));         // reloj fijo"
+      },
+      "trampa": "Dejar un `Instant.now()` dentro del servicio: la hora queda sin costura y el test no puede afirmar el evento exacto. Se inyecta un `Clock` y el test le pasa `Clock.fixed(...)`.",
+      "mantra": "El doble de test vive en el puerto. Si lo pones en otro sitio, estás probando tu imaginación, no tu sistema.",
+      "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+      "enClase": true
+    },
+    {
+      "id": "d5-test-dominio",
+      "titulo": "Tests de dominio: la especificación ejecutable",
+      "esencial": true,
+      "zona": "dominio",
+      "idea": "El dominio es lo más valioso y lo más barato de probar. Sus tests comprueban invariantes, cálculos y transiciones de estado sin ningún doble.",
+      "detalle": [
+        "Cada test protege **un comportamiento** y su nombre dice la regla como la diría el negocio: `un_pedido_vacio_no_se_puede_confirmar`, no `test1`.",
+        "Cuando una invariante lanza excepción, el test comprueba dos cosas: el **tipo exacto** de la excepción y que el **estado no ha cambiado**. Es el patrón Guard visto desde el test.",
+        "El resultado esperado se escribe **literal**, como `\"25.00\"`. Nunca se calcula con la misma fórmula que producción."
+      ],
+      "ejemplo": {
+        "titulo": "La regla y su guard, en un test",
+        "codigo": "@Test\nvoid un_pedido_vacio_no_se_puede_confirmar() {\n    // PedidoMother: fábrica de pedidos de prueba\n    Pedido pedido = PedidoMother.borradorVacio();\n\n    assertThatThrownBy(pedido::confirmar)\n            .isExactlyInstanceOf(PedidoException.class);\n\n    assertThat(pedido.estado()).isEqualTo(EstadoPedido.BORRADOR);\n}"
+      },
+      "trampa": "Un `try/catch (Exception e)` con `fail()` pasa también con un `NullPointerException`: el test miente sobre qué regla protege.",
+      "mantra": "Un test de dominio que no entiende el negocio no protege al negocio. Nómbralo como lo diría el cliente.",
+      "fuente": "docs/day-05/02-testing-del-dominio.md",
+      "enClase": true
+    },
+    {
+      "id": "d5-test-caso-de-uso",
+      "titulo": "Caso de uso: probar el estado, no un espejo",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "El caso de uso solo orquesta: carga por un puerto, pide algo al dominio, guarda y publica. Su test sustituye los puertos de salida y comprueba el resultado, no cada llamada.",
+      "detalle": [
+        "Con **dobles escritos a mano** el test habla de estado observable: «el pedido guardado está CONFIRMADO». Puedes refactorizar el servicio entero y, si el comportamiento no cambia, sigue en verde.",
+        "**Mockito** se reserva para verificar efectos y simular fallos, como que la BD cae. Nunca para el dominio ni para tipos del JDK como `Clock`, que ya trae `Clock.fixed(...)`.",
+        "Se verifican solo los efectos que forman parte del contrato, como publicar y notificar. Las consultas como `buscarPorId` no: si el resultado es correcto, la consulta se hizo."
+      ],
+      "ejemplo": {
+        "titulo": "Sin verify ni any(): solo estado observable",
+        "codigo": "@Test\nvoid confirma_el_pedido_y_publica_el_evento() {\n    Pedido pedido = PedidoMother.borradorConLineas();\n    repositorio.guardar(pedido);\n\n    servicio.ejecutar(new ConfirmarPedidoCommand(pedido.id()));\n\n    assertThat(repositorio.buscarPorId(pedido.id())).get()\n            .extracting(Pedido::estado).isEqualTo(EstadoPedido.CONFIRMADO);\n    assertThat(publicador.publicados())\n            .containsExactly(new PedidoConfirmado(pedido.id(), AHORA));\n}"
+      },
+      "trampa": "El test espejo: `@Mock Pedido` y `verify(pedido).confirmar()` repiten la implementación línea a línea. Se rompe con cualquier refactor y pasa aunque el dominio esté roto.",
+      "fuente": "docs/day-05/03-testing-de-casos-de-uso.md",
+      "enClase": true
+    },
+    {
+      "id": "d5-test-adaptador-out",
+      "titulo": "Adaptador de salida: contra la tecnología real",
+      "esencial": true,
+      "zona": "salida",
+      "idea": "Los bugs de un adaptador son de traducción: una columna sin mapear, un JSON mal nombrado. Los mocks no los ven: hay que probar el adaptador, y solo el adaptador, contra lo real.",
+      "detalle": [
+        "**Persistencia**: `@DataJpaTest` contra un PostgreSQL real en Docker (Testcontainers), con las mismas migraciones Flyway que producción. «Funciona en H2» no es «funciona en PostgreSQL».",
+        "**Cliente HTTP**: `StripeLikePasarelaAdapter` se prueba con WireMock, que hace de servidor de la pasarela. Protege el JSON que enviamos y cómo se traduce cada código HTTP, como un 402 en «pago rechazado».",
+        "Mockear `PedidoJpaRepository` solo comprueba que se llamó a `save`, lo único que no puede fallar. La regla vale también para `RestClient`: no mockees lo que no es tuyo."
+      ],
+      "trampa": "Guardar un enum por su ordinal: al insertar un estado nuevo en medio, los pedidos de la BD cambian de estado en silencio. Un mock no lo ve; el test contra la BD real, sí.",
+      "mantra": "El adaptador se prueba contra la tecnología real; el puerto, contra un doble. Nunca al revés.",
+      "fuente": "docs/day-05/04-testing-de-infraestructura.md"
+    },
+    {
+      "id": "d5-archunit",
+      "titulo": "ArchUnit: la arquitectura como test",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Las reglas del hexágono viven en la cabeza del equipo hasta que un pull request con prisa las rompe. ArchUnit las convierte en tests que fallan el build.",
+      "detalle": [
+        "Hacia dentro: el dominio no depende de aplicación ni de infraestructura, y la aplicación no conoce la infraestructura. Ninguno de los dos depende de Spring, JPA ni Jackson.",
+        "Los adaptadores no se conocen entre sí: un controlador no llama a un repositorio JPA saltándose el caso de uso. Los de entrada solo hablan con puertos de entrada.",
+        "Si el equipo decide a sabiendas anotar los casos de uso con `@Service`, la regla se **relaja de forma explícita** en el test. No se borra ni se desactiva: documenta la decisión."
+      ],
+      "ejemplo": {
+        "titulo": "El núcleo, libre de frameworks",
+        "codigo": "@ArchTest\nstatic final ArchRule dominio_y_aplicacion_libres_de_frameworks =\n        noClasses().that()\n                .resideInAnyPackage(\"..domain..\", \"..application..\")\n                .should().dependOnClassesThat()\n                .resideInAnyPackage(\n                        \"org.springframework..\",\n                        \"jakarta.persistence..\",\n                        \"com.fasterxml.jackson..\");"
+      },
+      "mantra": "Pocos E2E que prueben que las piezas encajan, y ArchUnit para que nadie cambie la forma de las piezas.",
+      "fuente": "docs/day-05/05-validacion-completa.md"
+    },
+    {
+      "id": "d5-dobles-meszaros",
+      "titulo": "Dummy, stub, spy, mock y fake",
+      "zona": "aplicacion",
+      "idea": "Hay cinco dobles de test y se distinguen por lo que hacen: dummy rellena, stub responde, spy registra, mock verifica y fake funciona de verdad en pequeño.",
+      "detalle": [
+        "Puerto con **estado consultable**, como `PedidoRepository`: fake en memoria con test de contrato. `InMemoryPedidoRepository` guarda los pedidos en un mapa.",
+        "Puerto de **efecto**, como cobrar, notificar o publicar: spy propio o Mockito si te importa qué se envió. Si solo necesitas que responda, un stub.",
+        "Con un fake el test habla de estado, «el pedido guardado está CANCELADO», en vez de interacciones, «se llamó a `save`»."
+      ],
+      "trampa": "El fake demasiado listo: si `InMemoryPedidoRepository` acumula índices y transacciones simuladas, has escrito una base de datos. Mantenlo tonto y que el contrato avise si se desvía.",
+      "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+      "enClase": true
+    },
+    {
+      "id": "d5-contrato-puerto",
+      "titulo": "Tests de contrato de puerto",
+      "zona": "aplicacion",
+      "idea": "Una única batería de tests, escrita contra el puerto y ejecutada contra cada implementación, garantiza que el fake y el adaptador real se comportan igual.",
+      "detalle": [
+        "`PedidoRepositoryContractTest` es abstracta: define los tests y un método abstracto `repositorio()` que entrega la implementación del puerto.",
+        "La heredan dos subclases: una para el fake, en milisegundos, y otra para el adaptador JPA contra PostgreSQL. Un test añadido al contrato se ejecuta contra las dos.",
+        "Ejecutado contra PostgreSQL, el contrato caza bugs que con el fake no aparecen: decimales que vuelven con otra escala o líneas duplicadas por un cascade mal puesto."
+      ],
+      "ejemplo": {
+        "titulo": "Una batería, dos implementaciones",
+        "codigo": "abstract class PedidoRepositoryContractTest {\n    protected abstract PedidoRepository repositorio();\n\n    @Test\n    void un_id_inexistente_devuelve_optional_vacio() { ... }\n}\n\nclass InMemoryPedidoRepositoryTest\n        extends PedidoRepositoryContractTest { ... }\n\nclass PedidoPersistenceAdapterIT\n        extends PedidoRepositoryContractTest { ... }"
+      },
+      "trampa": "Un fake sin contrato diverge del adaptador real con el tiempo y da falsos verdes en todos los tests de aplicación.",
+      "mantra": "Un fake sin test de contrato es una mentira piadosa. Con contrato, es la mejor herramienta de tu suite.",
+      "fuente": "docs/day-05/03-testing-de-casos-de-uso.md"
+    },
+    {
+      "id": "d5-test-adaptador-in",
+      "titulo": "Adaptador de entrada: slice web y puerto doblado",
+      "zona": "entrada",
+      "idea": "El controlador es un traductor entre HTTP y el puerto de entrada. Su test usa el framework web real y dobla los casos de uso.",
+      "detalle": [
+        "`@WebMvcTest(PedidoController.class)` arranca solo la parte web. No carga servicios de aplicación ni JPA, así que cada puerto de entrada que inyecta el controlador necesita un doble.",
+        "Prueba la traducción en los dos sentidos: que la petición llega al puerto como `ConfirmarPedidoCommand` y que cada excepción de dominio sale con su código HTTP.",
+        "**No** prueba lógica de negocio. El test solo simula que el caso de uso lanza la excepción y comprueba que se traduce bien."
+      ],
+      "trampa": "Usar `@SpringBootTest` para probar un controlador: carga todo, base de datos incluida. El slice tarda una fracción y aísla el fallo.",
+      "fuente": "docs/day-05/04-testing-de-infraestructura.md"
+    },
+    {
+      "id": "d5-e2e",
+      "titulo": "Tests end-to-end: pocos y reales",
+      "zona": "todo",
+      "idea": "Un E2E levanta la aplicación completa con PostgreSQL real. Prueba lo que ningún otro test puede: que el cableado, las transacciones y la configuración funcionan juntos.",
+      "detalle": [
+        "Basta **un camino feliz por caso de uso**, que atraviesa HTTP, aplicación, dominio y PostgreSQL. Las variantes y los errores ya están cubiertos más abajo.",
+        "Patrón: **arrange por el puerto, act por HTTP, assert por ambos**. Solo se doblan los terceros, como el notificador y el publicador.",
+        "Un E2E no hace rollback: la petición corre en otro hilo del servidor, con su propia transacción. Por eso usa ids aleatorios o limpia los datos."
+      ],
+      "trampa": "El E2E que lo prueba todo: 120 líneas con H2, `Thread.sleep` y quince comportamientos que ya estaban probados en el dominio. Cuando falla, el diagnóstico es arqueología.",
+      "fuente": "docs/day-05/05-validacion-completa.md"
+    },
+    {
+      "id": "d5-regla-sitio-barato",
+      "titulo": "Una regla, un test, en el sitio más barato",
+      "zona": "todo",
+      "idea": "Cada capa prueba lo suyo y confía en las demás. Cada regla se comprueba una sola vez, en la capa más baja capaz de verificarla.",
+      "detalle": [
+        "En `CancelarPedido`, el **dominio** prueba la regla: desde qué estados se puede cancelar y que un rechazo no cambia el estado.",
+        "El **caso de uso** prueba la orquestación, la **web** los códigos HTTP y un único **E2E** el camino feliz. La persistencia no añade nada: ya la cubre el contrato de `PedidoRepository`.",
+        "El orden de los efectos también es una regla: **guardar antes de publicar**. Si se publicara primero y la BD fallara, se habría anunciado una cancelación que no existe."
+      ],
+      "trampa": "Duplicar hacia arriba: repetir el 404 y el 409 en E2E, o probar en el controlador que un pedido PAGADO se puede cancelar. Cuesta segundos y no protege nada nuevo.",
+      "mantra": "Cada capa prueba lo suyo y confía en las demás. Una regla, un test, en el sitio más barato posible.",
+      "fuente": "docs/day-05/06-ejercicios-dia-05.md"
+    },
+    {
+      "id": "d5-datos-de-test",
+      "titulo": "Datos de test: Mother, Builder y determinismo",
+      "zona": "dominio",
+      "idea": "El ruido del given se elimina con un Object Mother y un Test Data Builder, y el azar con ids fijos y un `Clock` inyectado. Un test debe dar siempre el mismo resultado.",
+      "detalle": [
+        "**Object Mother**: factorías con nombre de negocio, como `PedidoMother.confirmado()`. **Test Data Builder**: solo dices lo que importa al test, como `unPedido().enEstado(PAGADO).build()`.",
+        "El builder construye con `Pedido.reconstituir(...)`, no con `crear()` más transiciones. Así un pedido ENVIADO de prueba no depende de que `confirmar()` funcione.",
+        "Nada de `Instant.now()` en el dominio ni en los servicios. El servicio recibe un `Clock` por constructor y el test le pasa `Clock.fixed(...)`."
+      ],
+      "trampa": "La Mother obesa: cuando aparece `confirmadoConDosLineasYClienteVipEnDolares()`, toca usar el builder directamente en el test.",
+      "fuente": "docs/day-05/02-testing-del-dominio.md"
+    },
+    {
+      "id": "d5-forma-suite",
+      "titulo": "Pirámide, panal o trofeo: depende del riesgo",
+      "zona": "todo",
+      "idea": "La forma de la suite no es un dogma: depende de dónde viva la complejidad del servicio.",
+      "detalle": [
+        "**Pirámide**: muchos unitarios baratos, algunos de integración y pocos E2E. Encaja cuando hay **dominio rico**: el riesgo está en las reglas y se prueba barato.",
+        "**Panal y trofeo**: pocos unitarios y muchos de integración. Encajan en un **CRUD fino** o un servicio «pegamento», donde el riesgo está en la integración con la BD y otros servicios.",
+        "Para un hexágono con casos de uso no triviales, el material propone una **pirámide con cintura gorda**: muchos unitarios de dominio, bastantes de aplicación con fakes y pocos E2E."
+      ],
+      "trampa": "La suite «todo es integración»: cientos de `@SpringBootTest` lentos y frágiles que nadie ejecuta en local y que, aun así, dejan pasar el bug de negocio.",
+      "fuente": "docs/day-05/01-diseno-de-la-estrategia-de-pruebas.md",
+      "enClase": true
+    },
+    {
+      "id": "d5-cobertura-mutacion",
+      "titulo": "Cobertura y mutation testing",
+      "zona": "todo",
+      "idea": "La cobertura (JaCoCo) dice qué código se ejecutó; no dice si algún test habría fallado de estar mal. Eso lo mide el mutation testing (PIT).",
+      "detalle": [
+        "**JaCoCo** detecta zonas sin probar; no mide calidad. Un 100 % de líneas con aserciones vacías es un 0 % de protección.",
+        "**PIT** introduce pequeños cambios en el código de producción, como cambiar `>=` por `>`, y comprueba si algún test falla. Un mutante superviviente señala un test que falta.",
+        "Objetivos por capa: `domain` muy alto, porque es barato y ahí vive el negocio; `application` alto; `infrastructure` sin umbral fijo."
+      ],
+      "trampa": "Medir el éxito por número de tests o por porcentaje: 2.000 tests que comprueban getters no protegen nada. Lo que cuenta es qué comportamientos están cubiertos.",
+      "fuente": "docs/day-05/05-validacion-completa.md",
+      "enClase": true
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d5-e01",
+      "tema": "test-regla-del-agregado",
+      "tipo": "test",
+      "concepto": "d5-mapa-tests",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "En una arquitectura hexagonal, ¿con qué tipo de test se comprueba una regla del agregado `Pedido`, como que no se puede confirmar un pedido vacío?",
+      "opciones": [
+        {
+          "texto": "Unitario puro con JUnit y AssertJ, sin dobles ni Spring",
+          "correcta": true,
+          "porque": "El dominio es Java puro: se instancia y se ejercita en milisegundos, sin contexto ni infraestructura. Es el sitio más barato para una regla de negocio."
+        },
+        {
+          "texto": "Un `@SpringBootTest` que la ejercita por HTTP con MockMvc",
+          "porque": "Levanta todo el contexto para comprobar un `if` del dominio, y si falla no sabes si fue el dominio, el JSON o la transacción."
+        },
+        {
+          "texto": "Un `@DataJpaTest` con PostgreSQL en Testcontainers",
+          "porque": "Ese slice prueba el adaptador de persistencia (mapeo, esquema). La regla no depende de cómo se guarde el pedido."
+        },
+        {
+          "texto": "Unitario con Mockito, mockeando `Pedido` y `Dinero`",
+          "porque": "El dominio nunca se mockea: si sustituyes el agregado por un mock, la regla que querías probar ya no se ejecuta."
+        }
+      ],
+      "explicacion": "Cada anillo tiene su test. El dominio se prueba solo, con objetos reales y sin framework: es lo más valioso y lo más barato de probar. Si para comprobar una regla necesitas Spring, el dominio no está aislado."
+    },
+    {
+      "id": "d5-e02",
+      "tipo": "emparejar",
+      "concepto": "d5-mapa-tests",
+      "dificultad": 2,
+      "enunciado": "Une cada pieza con lo que se sustituye por un doble cuando se prueba.",
+      "pares": [
+        {
+          "izq": "`Pedido`",
+          "der": "Nada: todo es real, sin Spring ni Docker"
+        },
+        {
+          "izq": "`ConfirmarPedidoService`",
+          "der": "Los puertos de salida; el dominio sigue siendo real"
+        },
+        {
+          "izq": "`PedidoController`",
+          "der": "El puerto de entrada: los casos de uso"
+        },
+        {
+          "izq": "`PedidoPersistenceAdapter`",
+          "der": "Nada: JPA y PostgreSQL reales en un contenedor"
+        },
+        {
+          "izq": "`StripeLikePasarelaAdapter`",
+          "der": "El servidor HTTP de la pasarela, simulado con WireMock"
+        },
+        {
+          "izq": "Flujo completo (E2E)",
+          "der": "Solo los puertos hacia terceros: notificador y publicador"
+        }
+      ],
+      "explicacion": "El doble siempre se pone en una frontera. Para el servicio, sus puertos de salida; para el controlador, el puerto de entrada; para un adaptador de salida, como mucho el sistema externo, nunca la librería que usa; en el E2E, solo los puertos que dan a terceros. El dominio no se dobla jamás."
+    },
+    {
+      "id": "d5-e03",
+      "tipo": "clasificar",
+      "concepto": "d5-mapa-tests",
+      "dificultad": 3,
+      "enunciado": "La suite de Pedidos ya está montada. ¿En qué test se comprueba cada cosa, eligiendo el sitio más barato capaz de verificarla?",
+      "categorias": [
+        {
+          "id": "dom",
+          "nombre": "Dominio (`PedidoTest`)"
+        },
+        {
+          "id": "app",
+          "nombre": "Caso de uso (`*ServiceTest`)"
+        },
+        {
+          "id": "web",
+          "nombre": "Adaptador web (`@WebMvcTest`)"
+        },
+        {
+          "id": "per",
+          "nombre": "Persistencia (PostgreSQL real)"
+        },
+        {
+          "id": "e2e",
+          "nombre": "End-to-end"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Un pedido ENVIADO no se puede cancelar",
+          "categoria": "dom",
+          "porque": "Es una invariante del agregado: se prueba con `Pedido` real en milisegundos."
+        },
+        {
+          "texto": "El total es la suma de los subtotales de las líneas",
+          "categoria": "dom",
+          "porque": "Es un cálculo del dominio; no necesita nada más que el agregado."
+        },
+        {
+          "texto": "Si el pedido no existe, no se publica ni se notifica nada",
+          "categoria": "app",
+          "porque": "Es orquestación: qué hace el servicio cuando el puerto devuelve vacío."
+        },
+        {
+          "texto": "Tras guardar, se publica `PedidoCancelado` con la hora del reloj",
+          "categoria": "app",
+          "porque": "Publicar el evento es un efecto del caso de uso, comprobable con un spy y un reloj fijo."
+        },
+        {
+          "texto": "Una `TransicionDeEstadoInvalidaException` llega al cliente como 409",
+          "categoria": "web",
+          "porque": "Es traducción de excepción a HTTP: trabajo del advice, que el slice web carga."
+        },
+        {
+          "texto": "Una petición sin `clienteId` devuelve 400 sin invocar al caso de uso",
+          "categoria": "web",
+          "porque": "La validación de la petición ocurre en el adaptador de entrada."
+        },
+        {
+          "texto": "El estado se guarda como texto y las líneas en su propia tabla",
+          "categoria": "per",
+          "porque": "Es mapeo: solo se ve contra la base de datos real."
+        },
+        {
+          "texto": "`BeanConfiguration` monta el caso de uso con el adaptador JPA",
+          "categoria": "e2e",
+          "porque": "El cableado solo se demuestra arrancando la aplicación completa."
+        }
+      ],
+      "explicacion": "Reglas de negocio en el dominio; orquestación y caminos sin efectos en el caso de uso; traducción HTTP en el slice web; mapeo en el test de persistencia; cableado en el E2E. Subir una comprobación de capa la hace más lenta sin proteger nada nuevo."
+    },
+    {
+      "id": "d5-e04",
+      "tipo": "test",
+      "concepto": "d5-forma-suite",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "Un microservicio es un CRUD fino que hace de «pegamento» entre una cola y una base de datos; apenas tiene lógica propia. ¿Qué forma de suite de tests le encaja mejor?",
+      "opciones": [
+        {
+          "texto": "Panal: pocos unitarios y muchos tests de integración",
+          "correcta": true,
+          "porque": "Sin lógica interna que proteger, el riesgo está en la integración con la BD y con los otros sistemas; ahí deben estar los tests."
+        },
+        {
+          "texto": "Pirámide: cientos de unitarios de dominio y pocos de integración",
+          "porque": "La pirámide encaja cuando hay dominio rico. Aquí los unitarios probarían getters y mapeos triviales."
+        },
+        {
+          "texto": "Pirámide invertida: casi todo E2E contra el entorno desplegado",
+          "porque": "Los tests que dependen de otros servicios desplegados son los más lentos y frágiles; en el panal son precisamente los pocos."
+        },
+        {
+          "texto": "Solo reglas ArchUnit: sin lógica no hay nada más que probar",
+          "porque": "ArchUnit vigila dependencias, no comportamiento. No detecta una columna mal mapeada ni un mensaje mal leído."
+        }
+      ],
+      "explicacion": "La forma de la suite depende de dónde viva la complejidad. Dominio rico: pirámide, porque el riesgo está en las reglas y se prueba barato. CRUD fino o pegamento: panal o trofeo, porque el riesgo está en la integración."
+    },
+    {
+      "id": "d5-e05",
+      "tipo": "clasificar",
+      "concepto": "d5-forma-suite",
+      "dificultad": 1,
+      "enunciado": "¿Qué forma de suite encaja con cada servicio, según dónde vive su riesgo?",
+      "categorias": [
+        {
+          "id": "piramide",
+          "nombre": "Pirámide (dominio rico)"
+        },
+        {
+          "id": "panal",
+          "nombre": "Panal o trofeo (integración)"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Pedidos con transiciones de estado, totales y límite de líneas",
+          "categoria": "piramide",
+          "porque": "Reglas, estados y cálculos: el riesgo está en el dominio y se prueba barato."
+        },
+        {
+          "texto": "Motor de tarifas con decenas de reglas y excepciones",
+          "categoria": "piramide"
+        },
+        {
+          "texto": "Cálculo de comisiones por tramos y tipo de cliente",
+          "categoria": "piramide"
+        },
+        {
+          "texto": "CRUD de códigos postales sin reglas propias",
+          "categoria": "panal",
+          "porque": "No hay lógica que proteger; lo que puede fallar es el mapeo y la BD."
+        },
+        {
+          "texto": "Proxy que reenvía peticiones a un sistema externo",
+          "categoria": "panal"
+        },
+        {
+          "texto": "Servicio que copia mensajes de una cola a una tabla",
+          "categoria": "panal",
+          "porque": "Es pegamento entre sistemas: el riesgo está en las dos integraciones."
+        }
+      ],
+      "explicacion": "Donde hay reglas, estados y cálculos, el riesgo está en el dominio y los unitarios son baratos: pirámide. Donde el servicio solo mueve datos, el riesgo está en las integraciones: panal. Son los mismos casos (CRUD, proxy) en los que el formador avisa de que la hexagonal es sobreingeniería."
+    },
+    {
+      "id": "d5-e06",
+      "tipo": "vf",
+      "concepto": "d5-forma-suite",
+      "dificultad": 1,
+      "afirmacion": "Según la pirámide de tests, cuanto más arriba está un tipo de test (más lento, caro y frágil), menos tests de ese tipo conviene tener.",
+      "respuesta": true,
+      "explicacion": "Son las dos ideas de la pirámide que sobreviven a cualquier moda: escribe tests de distinta granularidad y, cuanto más alto, menos. Los E2E dan confianza de sistema, pero son lentos y frágiles: pocos y buenos."
+    },
+    {
+      "id": "d5-e07",
+      "tema": "probar-servicio-con-fakes",
+      "tipo": "test",
+      "concepto": "d5-doble-en-el-puerto",
+      "dificultad": 1,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "Al probar el caso de uso `ConfirmarPedidoService`, ¿qué se sustituye por dobles de test?",
+      "opciones": [
+        {
+          "texto": "Los puertos de salida: repositorio, publicador y notificador",
+          "correcta": true,
+          "porque": "Detrás de cada puerto de salida hay I/O. Doblarlos deja el servicio y el dominio reales, rápidos y deterministas."
+        },
+        {
+          "texto": "El agregado `Pedido`, para aislar al servicio del dominio",
+          "porque": "El dominio es rápido y determinista: se usa real. Mockearlo hace que el test pase aunque `confirmar()` esté rota."
+        },
+        {
+          "texto": "El `PedidoJpaRepository` de Spring Data que usa el adaptador",
+          "porque": "Eso es mockear lo que no es tuyo, y el servicio ni lo conoce: depende del puerto `PedidoRepository`."
+        },
+        {
+          "texto": "El contexto de Spring, que se arranca con una base de datos H2",
+          "porque": "El servicio no tiene nada de Spring: se crea con `new`. Y H2 no es un doble del puerto, es otra infraestructura."
+        }
+      ],
+      "explicacion": "El doble vive en el puerto: es la frontera entre lo que controlamos (aplicación y dominio) y el I/O. El dominio se usa real y el adaptador se prueba aparte, contra su tecnología."
+    },
+    {
+      "id": "d5-e08",
+      "tema": "probar-servicio-con-fakes",
+      "tipo": "test",
+      "concepto": "d5-doble-en-el-puerto",
+      "dificultad": 2,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "¿Qué decisión de diseño permite probar `ConfirmarPedidoService` con un repositorio en memoria, sin Spring, sin Mockito y sin base de datos?",
+      "opciones": [
+        {
+          "texto": "Depende de la interfaz `PedidoRepository`, que recibe por constructor",
+          "correcta": true,
+          "porque": "Es DIP: al depender de una abstracción inyectada, en el test se le pasa otra implementación del mismo puerto."
+        },
+        {
+          "texto": "Está anotado con `@Service`, así que Spring le inyecta el repositorio",
+          "porque": "Inyectar es técnica; invertir la dependencia es diseño. La anotación no decide de qué depende el servicio, y los casos de uso del curso ni siquiera llevan anotaciones de Spring."
+        },
+        {
+          "texto": "Crea su `PedidoPersistenceAdapter` con `new` dentro del constructor",
+          "porque": "Un `new` de infraestructura dentro del servicio elimina la costura: ya no se puede enchufar otra implementación."
+        },
+        {
+          "texto": "El repositorio JPA se configura contra H2 en el perfil de test",
+          "porque": "Eso sigue siendo probar con base de datos, solo que con una distinta a la de producción."
+        }
+      ],
+      "explicacion": "Sin DIP no hay test barato. El servicio depende de un puerto definido en la aplicación y lo recibe por constructor; por eso admite un fake escrito a mano. El puerto es la costura por donde se corta el sistema para probarlo."
+    },
+    {
+      "id": "d5-e09",
+      "tipo": "vf",
+      "concepto": "d5-doble-en-el-puerto",
+      "dificultad": 1,
+      "afirmacion": "Un test de `ConfirmarPedidoService` que usa un `Pedido` real y un `InMemoryPedidoRepository` ya no es unitario, porque ejercita más de una clase.",
+      "respuesta": false,
+      "explicacion": "«Unidad» es una unidad de comportamiento, no una clase. Ese test es sociable y sigue siendo unitario: rápido, aislado del I/O y determinista. Aislar al servicio de su propio dominio con mocks solo esconde bugs de negocio."
+    },
+    {
+      "id": "d5-e10",
+      "tipo": "clasificar",
+      "concepto": "d5-doble-en-el-puerto",
+      "dificultad": 1,
+      "enunciado": "Vas a probar `ConfirmarPedidoService` siguiendo la estrategia del curso. ¿Cómo entra cada colaborador en el test?",
+      "categorias": [
+        {
+          "id": "real",
+          "nombre": "Real"
+        },
+        {
+          "id": "fake",
+          "nombre": "Fake en memoria"
+        },
+        {
+          "id": "efecto",
+          "nombre": "Spy o mock (efecto)"
+        }
+      ],
+      "items": [
+        {
+          "texto": "`Pedido`: el agregado",
+          "categoria": "real",
+          "porque": "Dominio puro: rápido y determinista. Mockearlo esconde bugs de negocio."
+        },
+        {
+          "texto": "`Dinero`: un value object",
+          "categoria": "real",
+          "porque": "Un value object nunca se mockea."
+        },
+        {
+          "texto": "`LineaPedido`: parte del agregado",
+          "categoria": "real",
+          "porque": "Forma parte del agregado: se usa tal cual."
+        },
+        {
+          "texto": "`PedidoRepository`: guarda pedidos y los devuelve",
+          "categoria": "fake",
+          "porque": "Tiene estado consultable: el test comprueba lo guardado, no que se llamó a guardar."
+        },
+        {
+          "texto": "`PublicadorDeEventos`: anuncia eventos hacia fuera",
+          "categoria": "efecto",
+          "porque": "Es un efecto: interesa qué evento se publicó."
+        },
+        {
+          "texto": "`NotificadorPedidos`: envía un aviso al cliente",
+          "categoria": "efecto",
+          "porque": "Es un efecto hacia fuera: interesa que se notificó."
+        }
+      ],
+      "explicacion": "Dominio real siempre. Puertos con estado consultable (repositorios): fake en memoria. Puertos de efecto (publicar, notificar, cobrar): un spy propio o Mockito para comprobar qué se envió."
+    },
+    {
+      "id": "d5-e11",
+      "tipo": "dependencia",
+      "concepto": "d5-doble-en-el-puerto",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "servicio",
+        "nombre": "ConfirmarPedidoService"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoPersistenceAdapter"
+      },
+      "permitida": false,
+      "explicacion": "El servicio depende del puerto `PedidoRepository`, nunca del adaptador concreto. Si inyectara `PedidoPersistenceAdapter` no habría costura donde enchufar `InMemoryPedidoRepository`, y probarlo exigiría la base de datos."
+    },
+    {
+      "id": "d5-e12",
+      "tipo": "cazar",
+      "concepto": "d5-doble-en-el-puerto",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Este caso de uso no se puede probar con `InMemoryPedidoRepository` ni permite afirmar el evento exacto que publica. Marca las tres líneas responsables: el import que apunta hacia fuera, el campo que ata el servicio a una clase concreta y la fuente de azar.",
+      "contexto": "application/service/CancelarPedidoService.java",
+      "codigo": "package com.curso.pedidos.application.service;\n\nimport com.curso.pedidos.application.port.in.CancelarPedidoUseCase;\nimport com.curso.pedidos.application.port.out.PublicadorDeEventos;\nimport com.curso.pedidos.infrastructure.adapter.out.persistence.*;\n\npublic class CancelarPedidoService implements CancelarPedidoUseCase {\n\n    private final PedidoPersistenceAdapter pedidos;\n    private final PublicadorDeEventos publicador;\n\n    // constructor ...\n\n    @Override\n    public void ejecutar(CancelarPedidoCommand command) {\n        PedidoId id = command.pedidoId();\n        Pedido pedido = pedidos.buscarPorId(id)\n                .orElseThrow(() -> new PedidoNoEncontradoException(id));\n        pedido.cancelar();\n        pedidos.guardar(pedido);\n        publicador.publicar(new PedidoCancelado(id, Instant.now()));\n    }\n}",
+      "culpables": [
+        {
+          "linea": 5,
+          "porque": "La aplicación importa el paquete del adaptador de persistencia: la dependencia apunta hacia fuera y la regla ArchUnit rompería el build."
+        },
+        {
+          "linea": 9,
+          "porque": "Depende del adaptador concreto en vez del puerto `PedidoRepository`: no hay costura donde enchufar el fake."
+        },
+        {
+          "linea": 21,
+          "porque": "`Instant.now()` hace el evento impredecible. Con un `Clock` inyectado, el test usaría `Clock.fixed` y afirmaría el evento exacto."
+        }
+      ],
+      "explicacion": "Para probar un caso de uso sin infraestructura hacen falta dos costuras: el puerto en lugar del adaptador concreto y un `Clock` en lugar de la hora del sistema. Las dos se reciben por constructor."
+    },
+    {
+      "id": "d5-e13",
+      "tema": "fake-y-test-de-contrato",
+      "tipo": "test",
+      "concepto": "d5-dobles-meszaros",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "Necesitas un doble de `PedidoRepository`, un puerto con estado consultable, para probar los casos de uso. ¿Qué recomienda la estrategia del curso?",
+      "opciones": [
+        {
+          "texto": "Un fake en memoria, validado con un test de contrato",
+          "correcta": true,
+          "porque": "Con un fake el test afirma sobre lo guardado («el pedido está CANCELADO») y el contrato garantiza que se comporta como el adaptador real."
+        },
+        {
+          "texto": "Un mock de Mockito y comprobar con `verify` que se llamó a guardar",
+          "porque": "Es posible, pero el test acaba hablando de interacciones y se rompe al refactorizar. Mockito se reserva para efectos y fallos."
+        },
+        {
+          "texto": "Un dummy que lance una excepción si alguien lo invoca",
+          "porque": "Un dummy solo rellena un parámetro que no se usa; el caso de uso necesita leer y guardar pedidos."
+        },
+        {
+          "texto": "El adaptador JPA real apuntando a una base de datos H2",
+          "porque": "Eso no es un doble del puerto: mete infraestructura, y distinta a la de producción, en un test que debería tardar milisegundos."
+        }
+      ],
+      "explicacion": "Puerto con estado consultable: fake en memoria con test de contrato. Puerto de efecto (cobrar, notificar, publicar): spy propio o Mockito si importa qué se envió, stub si solo tiene que responder."
+    },
+    {
+      "id": "d5-e14",
+      "tipo": "emparejar",
+      "concepto": "d5-dobles-meszaros",
+      "dificultad": 1,
+      "enunciado": "Une cada tipo de doble de Meszaros con su ejemplo en Pedidos.",
+      "pares": [
+        {
+          "izq": "Dummy",
+          "der": "Un `NotificadorPedidos` que se pasa al constructor y nunca se invoca"
+        },
+        {
+          "izq": "Stub",
+          "der": "Un `CatalogoProductos` que siempre responde que hay stock"
+        },
+        {
+          "izq": "Spy",
+          "der": "Un `PublicadorDeEventos` que apunta en una lista lo publicado"
+        },
+        {
+          "izq": "Mock",
+          "der": "`verify(pasarela).cobrar(pedidoId, importe)` con Mockito"
+        },
+        {
+          "izq": "Fake",
+          "der": "`InMemoryPedidoRepository`, que guarda y busca en un mapa"
+        }
+      ],
+      "explicacion": "Dummy rellena, stub responde, spy responde y registra, mock verifica la interacción esperada y fake funciona de verdad en versión simplificada. Ojo: un `mock(...)` de Mockito usado solo con `when/thenReturn` es, en rigor, un stub."
+    },
+    {
+      "id": "d5-e15",
+      "tipo": "dependencia",
+      "concepto": "d5-dobles-meszaros",
+      "dificultad": 1,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "InMemoryPedidoRepository"
+      },
+      "relacion": "implementa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PedidoRepository"
+      },
+      "permitida": true,
+      "explicacion": "El fake es otra implementación del puerto, igual que el adaptador JPA: la dependencia va de quien implementa hacia la interfaz que define la aplicación. Por eso en el mapa ocupa el sitio de un adaptador de salida, aunque viva en `src/test/java`; el servicio no distingue uno de otro y el mismo contrato vale para los dos."
+    },
+    {
+      "id": "d5-e16",
+      "tipo": "test",
+      "concepto": "d5-test-dominio",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "`Pedido.confirmar()` valida y lanza una excepción si el pedido está vacío. ¿Qué test protege mejor esa regla?",
+      "opciones": [
+        {
+          "texto": "Comprueba el tipo exacto de la excepción y que el estado sigue en BORRADOR",
+          "correcta": true,
+          "porque": "Verifica las dos mitades del guard: que rechaza por el motivo correcto y que el rechazo no deja el agregado a medio cambiar."
+        },
+        {
+          "texto": "Envuelve la llamada en `try/catch (Exception e)` y falla si no salta nada",
+          "porque": "Pasaría también con un `NullPointerException`: el test no distingue la regla de un bug cualquiera."
+        },
+        {
+          "texto": "Crea un mock de `Pedido` y verifica con `verify` que se llamó a `confirmar()`",
+          "porque": "Con el agregado mockeado la regla no se ejecuta: solo compruebas que el test llamó al mock."
+        },
+        {
+          "texto": "Confirma por HTTP con MockMvc y espera un 422 del `@RestControllerAdvice`",
+          "porque": "Mezcla la regla con el routing, el JSON y el mapeo de errores; si falla, no sabes cuál de ellos ha sido."
+        }
+      ],
+      "explicacion": "Un guard valida y lanza sin cambiar el estado. Su test comprueba ambas cosas: excepción del tipo exacto y estado intacto. Y lo hace en el dominio, sin dobles ni framework."
+    },
+    {
+      "id": "d5-e17",
+      "tipo": "test",
+      "concepto": "d5-test-dominio",
+      "dificultad": 2,
+      "pregunta": "Este test de `Pedido` pasa. ¿Qué trampa esconde?",
+      "codigo": "@Test\nvoid calcula_el_total() {\n    Dinero precio = Dinero.euros(\"10.00\");\n    Pedido pedido = PedidoMother.borradorVacio();\n    pedido.anadirLinea(new ProductoId(\"SKU-1\"), new Cantidad(3), precio);\n\n    assertThat(pedido.total()).isEqualTo(precio.multiplicar(3));\n}",
+      "opciones": [
+        {
+          "texto": "El esperado se calcula con la misma operación que usa producción",
+          "correcta": true,
+          "porque": "Si `multiplicar` estuviera mal, el esperado se calcularía igual de mal y coincidirían. El esperado va literal: `Dinero.euros(\"30.00\")`."
+        },
+        {
+          "texto": "Usa un `Pedido` real en lugar de un mock, así que no es un test unitario",
+          "porque": "Usar el dominio real es lo correcto; «unitario» no significa «una sola clase»."
+        },
+        {
+          "texto": "Le falta el contexto de Spring para que `Pedido` reciba sus dependencias",
+          "porque": "El dominio es Java puro: no tiene dependencias que inyectar."
+        },
+        {
+          "texto": "Usa `PedidoMother` en vez de construir el pedido a mano dentro del test",
+          "porque": "La Mother quita ruido del given; no es el problema."
+        }
+      ],
+      "explicacion": "Nada de lógica en el test: ni `if`, ni bucles, ni calcular el esperado como lo hace producción. Si test y código comparten fórmula, comparten bug. El valor esperado se escribe literal."
+    },
+    {
+      "id": "d5-e18",
+      "tipo": "cazar",
+      "concepto": "d5-test-dominio",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Este agregado debe ser dominio puro y poder probarse de forma determinista. Marca las tres líneas que lo impiden.",
+      "contexto": "domain/model/Pedido.java",
+      "codigo": "package com.curso.pedidos.domain.model;\n\nimport jakarta.persistence.Entity;\nimport java.time.Instant;\nimport java.util.List;\n\n@Entity\npublic class Pedido {\n\n    private final PedidoId id;\n    private final ClienteId clienteId;\n    private final List<LineaPedido> lineas;\n    private EstadoPedido estado;\n    private final Instant creadoEn;\n\n    // constructor privado ...\n\n    public static Pedido crear(PedidoId id, ClienteId clienteId) {\n        Instant creadoEn = Instant.now();\n        return new Pedido(id, clienteId, List.of(),\n                EstadoPedido.BORRADOR, creadoEn);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 3,
+          "porque": "El dominio importa JPA: la regla ArchUnit «dominio y aplicación libres de frameworks» rompe el build."
+        },
+        {
+          "linea": 7,
+          "porque": "Anotar el agregado con JPA lo «infecta». La entidad de persistencia es `PedidoJpaEntity`, en el adaptador."
+        },
+        {
+          "linea": 19,
+          "porque": "La hora del sistema dentro del dominio vuelve el test no determinista. La hora debe llegar de fuera: el servicio la obtiene de su `Clock` y se la pasa a `crear`."
+        }
+      ],
+      "explicacion": "Dos reglas para el dominio: ninguna anotación de framework (lo vigila ArchUnit) y ninguna fuente de azar dentro. La hora entra como parámetro; ArchUnit no caza un `Instant.now()`, lo sufren los tests."
+    },
+    {
+      "id": "d5-e19",
+      "tipo": "vf",
+      "concepto": "d5-datos-de-test",
+      "dificultad": 2,
+      "afirmacion": "`PedidoBuilder.build()` crea el pedido con `Pedido.reconstituir(...)` para que, por ejemplo, un pedido ENVIADO de prueba no dependa de que `confirmar()` y `marcarComoPagado()` funcionen.",
+      "respuesta": true,
+      "explicacion": "La factoría de rehidratación coloca el agregado en cualquier estado sin pasar por las transiciones. Si el builder encadenara `crear()` y transiciones, un bug en una de ellas rompería en cascada decenas de tests que no tienen nada que ver."
+    },
+    {
+      "id": "d5-e20",
+      "tipo": "test",
+      "concepto": "d5-datos-de-test",
+      "dificultad": 2,
+      "pregunta": "`ConfirmarPedidoService` publica `new PedidoConfirmado(pedido.id(), Instant.now())`. ¿Qué cambio permite que el test afirme el evento exacto que se publicó?",
+      "opciones": [
+        {
+          "texto": "Inyectar un `Clock` por constructor y pasar `Clock.fixed` en el test",
+          "correcta": true,
+          "porque": "Con el reloj fijo el instante es predecible y, como el evento es un `record`, se compara por valor con el esperado."
+        },
+        {
+          "texto": "Verificar con `publicar(any())` que se publicó algún evento, sea cual sea",
+          "porque": "Pasaría también con un `PedidoCancelado`: no prueba qué se publicó."
+        },
+        {
+          "texto": "Añadir un `Thread.sleep` corto y comparar con la hora actual",
+          "porque": "Sigue siendo no determinista, y además hace el test lento y frágil."
+        },
+        {
+          "texto": "Mockear la clase `Instant` para que `now()` devuelva un valor fijo",
+          "porque": "Es mockear un tipo del JDK que no es tuyo; `Clock` existe justo para evitarlo y trae su implementación fija."
+        }
+      ],
+      "explicacion": "La hora es una dependencia más: introduce no determinismo, así que se inyecta. `Clock.fixed(...)` es una implementación real del JDK que hace de stub; no hace falta Mockito."
+    },
+    {
+      "id": "d5-e21",
+      "tipo": "dependencia",
+      "concepto": "d5-datos-de-test",
+      "dificultad": 2,
+      "origen": {
+        "zona": "servicio",
+        "nombre": "ConfirmarPedidoService"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "jdk",
+        "nombre": "java.time.Clock"
+      },
+      "permitida": true,
+      "explicacion": "`Clock` es JDK, no framework: la aplicación puede depender de él. Recibirlo por constructor es lo que permite pasar `Clock.fixed(...)` en el test y afirmar la hora exacta del evento publicado."
+    },
+    {
+      "id": "d5-e22",
+      "tipo": "test",
+      "concepto": "d5-test-caso-de-uso",
+      "dificultad": 2,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "Un test de `ConfirmarPedidoService` declara `@Mock Pedido pedido` y termina con `verify(pedido).confirmar()`, `verify(repo).guardar(pedido)` y `verify(publicador).publicar(any())`. ¿Cuál es su problema de fondo?",
+      "opciones": [
+        {
+          "texto": "Es un espejo de la implementación y no comprueba ningún resultado",
+          "correcta": true,
+          "porque": "Repite el código del servicio con `verify`: se rompe al refactorizar y pasa aunque `confirmar()` esté rota o se publique otro evento."
+        },
+        {
+          "texto": "Es lento, porque Mockito necesita arrancar el contexto de Spring",
+          "porque": "Mockito no arranca Spring. El test es rápido; lo que falla es qué demuestra."
+        },
+        {
+          "texto": "Le falta mockear también `Dinero` y `LineaPedido` para aislar del todo",
+          "porque": "Sería agravar el error: el dominio no se mockea, se usa real."
+        },
+        {
+          "texto": "Debería ser un `@SpringBootTest` para ejercitar el servicio de verdad",
+          "porque": "El servicio no tiene nada de Spring que probar: se crea con `new` y sus dobles."
+        }
+      ],
+      "explicacion": "Un buen test de caso de uso afirma estado observable: el pedido guardado está CONFIRMADO, se publicó este evento exacto. Con dominio real y fakes puedes refactorizar el servicio entero sin tocar el test."
+    },
+    {
+      "id": "d5-e23",
+      "tipo": "test",
+      "concepto": "d5-test-caso-de-uso",
+      "dificultad": 3,
+      "pregunta": "Tu `InMemoryPedidoRepository` guarda y devuelve la misma instancia de `Pedido`, sin copiarla. ¿Qué bug de un caso de uso dejan de detectar los tests precisamente por eso?",
+      "opciones": [
+        {
+          "texto": "Que el servicio modifique el pedido y olvide llamar a `guardar()`",
+          "correcta": true,
+          "porque": "El objeto del mapa ya está mutado, así que el test ve el cambio y pasa. Contra una BD real, lo que no se guarda no existe."
+        },
+        {
+          "texto": "Que el servicio confirme un pedido que todavía no tiene ninguna línea",
+          "porque": "Eso lo impide el dominio real, copie o no copie el fake."
+        },
+        {
+          "texto": "Que el servicio publique el evento antes de guardar el pedido",
+          "porque": "Que se detecte ese orden no depende de que el fake copie: hace falta una verificación de orden, comparta referencias o no."
+        },
+        {
+          "texto": "Que el adaptador JPA guarde el estado del pedido en otra columna",
+          "porque": "Eso no lo ve ningún test con fake: es cosa del test del adaptador contra PostgreSQL."
+        }
+      ],
+      "explicacion": "Un fake fiel se comporta como un almacenamiento real: quien lee no comparte referencia con quien guardó. Por eso el fake del curso devuelve copias hechas con `Pedido.reconstituir(...)`."
+    },
+    {
+      "id": "d5-e24",
+      "tipo": "cazar",
+      "concepto": "d5-test-caso-de-uso",
+      "dificultad": 2,
+      "enunciado": "Test de un caso de uso con Mockito. Marca las cuatro líneas que contradicen la estrategia del curso: los dos `@Mock` sobre tipos que no son puertos de la aplicación, la verificación que comprueba una llamada al dominio en vez de su resultado y la que aceptaría cualquier evento.",
+      "contexto": "src/test/java/.../application/service/ConfirmarPedidoServiceTest.java",
+      "codigo": "@ExtendWith(MockitoExtension.class)\nclass ConfirmarPedidoServiceTest {\n\n    @Mock PedidoRepository repo;\n    @Mock PublicadorDeEventos publicador;\n    @Mock NotificadorPedidos notificador;\n    @Mock Pedido pedido;\n    @Mock Clock clock;\n\n    @Test\n    void confirma() {\n        PedidoId id = new PedidoId(ID_FIJO);\n        when(repo.buscarPorId(id)).thenReturn(Optional.of(pedido));\n        var servicio = new ConfirmarPedidoService(\n                repo, publicador, notificador, clock);\n\n        servicio.ejecutar(new ConfirmarPedidoCommand(id));\n\n        verify(pedido).confirmar();\n        verify(publicador).publicar(any());\n        verify(notificador).notificarConfirmacion(pedido);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 7,
+          "porque": "Mock del agregado: el test pasa aunque `confirmar()` esté rota o el pedido esté vacío. El dominio se usa real."
+        },
+        {
+          "linea": 8,
+          "porque": "`Clock` es del JDK y trae `Clock.fixed(...)`; mockearlo es complicarse y deja sin valor la hora del evento."
+        },
+        {
+          "linea": 19,
+          "porque": "Verifica que se llamó a un mock, no que el pedido quede confirmado. Es repetir la implementación."
+        },
+        {
+          "linea": 20,
+          "porque": "`any()` pasaría con un `PedidoCancelado`. Se comprueba el evento exacto, por valor o con un captor."
+        }
+      ],
+      "explicacion": "Mockito sirve para los puertos de efecto y para simular fallos; nunca para el dominio ni para tipos del JDK. Mockear el puerto `PedidoRepository` es posible, aunque el curso prefiere un fake. Y se verifica el efecto exacto que forma parte del contrato, como la notificación, no «que se llamó a algo»."
+    },
+    {
+      "id": "d5-e25",
+      "tipo": "huecos",
+      "concepto": "d5-test-caso-de-uso",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Completa el test del caso de uso con dobles escritos a mano y hora determinista: sin Spring, sin Mockito y sin base de datos.",
+      "codigo": "@BeforeEach\nvoid setUp() {\n    repositorio = new {{1}}();\n    publicador = new PublicadorDeEventosEspia();\n    // notificador: otro spy escrito a mano (omitido)\n    servicio = new CancelarPedidoService(\n            repositorio, publicador, notificador, {{2}});\n}\n\n@Test\nvoid queda_cancelado_en_el_repositorio() {\n    Pedido pedido = PedidoMother.{{3}};\n    repositorio.guardar(pedido);\n\n    servicio.ejecutar(new CancelarPedidoCommand(pedido.id()));\n\n    assertThat({{4}}).get()\n            .extracting(Pedido::estado).isEqualTo(EstadoPedido.CANCELADO);\n}",
+      "huecos": {
+        "1": {
+          "correcta": "InMemoryPedidoRepository",
+          "distractores": [
+            "PedidoPersistenceAdapter",
+            "PedidoJpaRepository",
+            "PedidoRepository"
+          ],
+          "porque": "El fake del puerto: funciona de verdad, pero en memoria. El puerto es una interfaz y no se instancia."
+        },
+        "2": {
+          "correcta": "Clock.fixed(AHORA, ZoneOffset.UTC)",
+          "distractores": [
+            "Clock.systemUTC()",
+            "mock(Clock.class)",
+            "Instant.now()"
+          ],
+          "porque": "Reloj fijo: hora predecible sin mockear un tipo del JDK. `Clock.systemUTC()` daría la hora real, que cambia en cada ejecución."
+        },
+        "3": {
+          "correcta": "confirmado()",
+          "distractores": [
+            "enviado()",
+            "enEstado(EstadoPedido.CANCELADO)"
+          ],
+          "porque": "Hace falta un estado cancelable; ENVIADO y CANCELADO lanzarían `TransicionDeEstadoInvalidaException`."
+        },
+        "4": {
+          "correcta": "repositorio.buscarPorId(pedido.id())",
+          "distractores": [
+            "Optional.of(pedido)",
+            "publicador.publicados().stream().findFirst()"
+          ],
+          "porque": "Se afirma sobre lo que quedó guardado, leído por el puerto; la variable local no es lo almacenado."
+        }
+      },
+      "explicacion": "El servicio se monta con `new`, un fake del repositorio, un spy del publicador y un reloj fijo. El test prepara el estado por el puerto, ejecuta y afirma sobre lo que quedó guardado."
+    },
+    {
+      "id": "d5-e26",
+      "tipo": "multi",
+      "concepto": "d5-test-caso-de-uso",
+      "dificultad": 3,
+      "pregunta": "Escribes `CancelarPedidoServiceTest`. ¿Qué comprobaciones forman parte del contrato del caso de uso y merece la pena afirmar?",
+      "opciones": [
+        {
+          "texto": "El pedido leído del repositorio tras ejecutar está CANCELADO",
+          "correcta": true,
+          "porque": "Es el resultado observable principal: lo que quedó guardado."
+        },
+        {
+          "texto": "Se publicó `PedidoCancelado` con el id del pedido y la hora del reloj",
+          "correcta": true,
+          "porque": "El evento exacto es un efecto del contrato; con `Clock.fixed` y records se compara por valor."
+        },
+        {
+          "texto": "Si el pedido no existe, lanza `PedidoNoEncontradoException` y no publica nada",
+          "correcta": true,
+          "porque": "Los caminos tristes y su ausencia de efectos también son contrato."
+        },
+        {
+          "texto": "Si el pedido está ENVIADO, sigue ENVIADO en el repositorio y no se notifica",
+          "correcta": true,
+          "porque": "Cuando el dominio rechaza, el servicio no debe guardar, publicar ni notificar."
+        },
+        {
+          "texto": "Se llamó exactamente una vez a `buscarPorId` con el id del comando",
+          "porque": "Las consultas no se verifican: si el resultado es correcto, la consulta se hizo. Verificarlas ata el test a la implementación."
+        },
+        {
+          "texto": "Se invocó `cancelar()` sobre un mock del agregado `Pedido`",
+          "porque": "El dominio no se mockea; se comprueba el estado resultante, no la llamada."
+        }
+      ],
+      "explicacion": "Afirma resultados y efectos: lo guardado, lo publicado, lo notificado y qué pasa en los caminos de error. No verifiques llamadas de consulta ni pasos internos: eso convierte el test en un espejo del código."
+    },
+    {
+      "id": "d5-e27",
+      "tema": "fake-y-test-de-contrato",
+      "tipo": "test",
+      "concepto": "d5-contrato-puerto",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Qué garantiza un test de contrato de puerto como `PedidoRepositoryContractTest`?",
+      "opciones": [
+        {
+          "texto": "Que el fake en memoria y el adaptador real se comportan igual",
+          "correcta": true,
+          "porque": "La misma batería se ejecuta contra las dos implementaciones del puerto: si el fake se desvía del real, un test falla."
+        },
+        {
+          "texto": "Que el consumidor y el proveedor de una API HTTP siguen siendo compatibles",
+          "porque": "Eso es contract testing entre servicios (Pact, Spring Cloud Contract): otro problema, entre sistemas distintos."
+        },
+        {
+          "texto": "Que el dominio y la aplicación no importan clases de Spring ni de JPA",
+          "porque": "Las reglas de dependencia las vigila ArchUnit, no el contrato de un puerto."
+        },
+        {
+          "texto": "Que cada caso de uso llama al repositorio en el orden esperado",
+          "porque": "El contrato prueba las implementaciones del puerto, no a quien lo usa."
+        }
+      ],
+      "explicacion": "Un fake es tan útil como fiel. El contrato es una batería abstracta escrita contra el puerto y heredada por un test por implementación; sin él, el fake diverge y da falsos verdes en todos los tests de aplicación."
+    },
+    {
+      "id": "d5-e28",
+      "tipo": "vf",
+      "concepto": "d5-contrato-puerto",
+      "dificultad": 1,
+      "afirmacion": "Si `InMemoryPedidoRepositoryTest` y `PedidoPersistenceAdapterIT` heredan de `PedidoRepositoryContractTest`, un test nuevo añadido al contrato se ejecuta contra el fake y contra PostgreSQL.",
+      "respuesta": true,
+      "explicacion": "Las subclases heredan todos los tests de la clase abstracta y solo aportan su implementación del puerto. Contra el fake pasa en milisegundos; contra PostgreSQL caza los bugs de mapeo. Ese es el valor del contrato."
+    },
+    {
+      "id": "d5-e29",
+      "tipo": "huecos",
+      "concepto": "d5-contrato-puerto",
+      "dificultad": 2,
+      "enunciado": "Completa el esqueleto del test de contrato del repositorio y sus dos subclases.",
+      "codigo": "public abstract class PedidoRepositoryContractTest {\n\n    protected abstract {{1}} repositorio();\n\n    @Test\n    void un_id_inexistente_devuelve_optional_vacio() { ... }\n}\n\n// Rápido, sin Docker\nclass InMemoryPedidoRepositoryTest extends {{2}} {\n    protected PedidoRepository repositorio() {\n        return new {{3}}();\n    }\n}\n\n// Contra PostgreSQL real\nclass PedidoPersistenceAdapterIT extends PedidoRepositoryContractTest {\n    @Autowired {{4}} adapter;\n    protected PedidoRepository repositorio() { return adapter; }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PedidoRepository",
+          "distractores": [
+            "PedidoJpaRepository",
+            "InMemoryPedidoRepository",
+            "PedidoPersistenceAdapter"
+          ],
+          "porque": "El contrato se escribe contra el puerto, no contra una implementación."
+        },
+        "2": {
+          "correcta": "PedidoRepositoryContractTest",
+          "distractores": [
+            "PedidoPersistenceAdapterIT",
+            "AbstractIntegrationTest",
+            "ConfirmarPedidoServiceTest"
+          ],
+          "porque": "Hereda la batería; no necesita Spring ni contenedores."
+        },
+        "3": {
+          "correcta": "InMemoryPedidoRepository",
+          "distractores": [
+            "PedidoPersistenceAdapter",
+            "PedidoJpaRepository"
+          ],
+          "porque": "La subclase rápida entrega el fake."
+        },
+        "4": {
+          "correcta": "PedidoPersistenceAdapter",
+          "distractores": [
+            "PedidoJpaRepository",
+            "InMemoryPedidoRepository",
+            "PedidoController"
+          ],
+          "porque": "Se prueba nuestro adaptador completo, con su mapper, no el repositorio de Spring Data."
+        }
+      },
+      "explicacion": "El contrato solo conoce el puerto. Cada subclase entrega una implementación: el fake para la ejecución rápida y el adaptador real para la de integración. Los tests son los mismos."
+    },
+    {
+      "id": "d5-e30",
+      "tipo": "ordenar",
+      "concepto": "d5-contrato-puerto",
+      "dificultad": 2,
+      "enunciado": "Ordena los pasos de un test del contrato de `PedidoRepository` cuando se ejecuta contra el adaptador JPA.",
+      "pasos": [
+        "Construir un pedido con dos líneas usando el builder",
+        "Guardarlo a través del puerto con `repositorio().guardar(pedido)`",
+        "Sincronizar: forzar los SQL y vaciar la caché de primer nivel",
+        "Leerlo de nuevo con `repositorio().buscarPorId(...)`",
+        "Afirmar que el recuperado conserva líneas, estado y total"
+      ],
+      "explicacion": "Entre guardar y leer hay que sincronizar: sin vaciar la caché, la lectura devolvería la misma instancia en memoria y el test no pasaría por el mapeo real. Con el fake, ese paso no hace nada."
+    },
+    {
+      "id": "d5-e31",
+      "tipo": "test",
+      "concepto": "d5-test-adaptador-in",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "En el test `@WebMvcTest` de `PedidoController`, ¿qué es un doble y qué es real?",
+      "opciones": [
+        {
+          "texto": "Doble: los casos de uso. Real: rutas, JSON, validación y advice",
+          "correcta": true,
+          "porque": "Se prueba el adaptador con el framework web real y se dobla el puerto de entrada, que es su frontera hacia dentro."
+        },
+        {
+          "texto": "Doble: MockMvc y Jackson. Real: los casos de uso y el dominio",
+          "porque": "Al revés: el objetivo es ejercitar la traducción HTTP real, no la lógica, que ya está probada más abajo."
+        },
+        {
+          "texto": "Doble: nada. Real: toda la aplicación, con PostgreSQL en Docker",
+          "porque": "Eso es un E2E. El slice web no carga servicios ni persistencia."
+        },
+        {
+          "texto": "Doble: `PedidoJpaRepository`. Real: los casos de uso y el controlador",
+          "porque": "El controlador no conoce JPA; depende de los puertos de entrada, que el slice no carga y hay que doblar."
+        }
+      ],
+      "explicacion": "El adaptador de entrada se prueba contra el framework real con el puerto doblado. Verifica traducción: rutas, JSON, validación, comando enviado al puerto y mapeo de excepciones a HTTP. Ninguna regla de negocio."
+    },
+    {
+      "id": "d5-e32",
+      "tipo": "clasificar",
+      "concepto": "d5-test-adaptador-in",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "¿Qué comprueba el test `@WebMvcTest` de `PedidoController` y qué se prueba en otra capa?",
+      "categorias": [
+        {
+          "id": "si",
+          "nombre": "Lo prueba el test del controlador"
+        },
+        {
+          "id": "no",
+          "nombre": "Se prueba en otra capa"
+        }
+      ],
+      "items": [
+        {
+          "texto": "El POST a `/api/pedidos/{id}/cancelacion` llega al método correcto",
+          "categoria": "si",
+          "porque": "Rutas y verbos son parte de la traducción HTTP."
+        },
+        {
+          "texto": "La ruta se traduce a un `CancelarPedidoCommand` con ese id",
+          "categoria": "si",
+          "porque": "Traducir la petición al comando del puerto es justo el trabajo del adaptador."
+        },
+        {
+          "texto": "Si el caso de uso lanza `PedidoNoEncontradoException`, responde 404",
+          "categoria": "si",
+          "porque": "El mapeo de excepciones a HTTP lo hace el advice, que el slice carga."
+        },
+        {
+          "texto": "El total viaja en el JSON como texto: `\"119.70\"`",
+          "categoria": "si",
+          "porque": "La serialización de la respuesta es del adaptador web."
+        },
+        {
+          "texto": "Un pedido PAGADO se puede cancelar",
+          "categoria": "no",
+          "porque": "Regla de negocio: se prueba en `PedidoTest`."
+        },
+        {
+          "texto": "Al cancelar se publica `PedidoCancelado`",
+          "categoria": "no",
+          "porque": "Orquestación: se prueba en el test del caso de uso."
+        },
+        {
+          "texto": "El pedido cancelado queda guardado en PostgreSQL",
+          "categoria": "no",
+          "porque": "Persistencia y cableado: contrato del repositorio y E2E."
+        }
+      ],
+      "explicacion": "En un adaptador no hay negocio, solo traducción; en su test, tampoco. El controlador se prueba simulando lo que devuelve o lanza el caso de uso y comprobando que HTTP lo refleja bien."
+    },
+    {
+      "id": "d5-e33",
+      "tipo": "huecos",
+      "concepto": "d5-test-adaptador-in",
+      "dificultad": 2,
+      "enunciado": "Completa el test del adaptador web para el caso «cancelar un pedido ya enviado». El controlador solo conoce su puerto de entrada, y eso es lo que se dobla.",
+      "codigo": "@WebMvcTest({{1}}.class)\nclass PedidoControllerTest {\n\n    @Autowired MockMvc mockMvc;\n    @MockBean {{2}} cancelarPedido;\n\n    @Test\n    void pedido_enviado_devuelve_409() throws Exception {\n        willThrow(new {{3}}(\"No se puede cancelar un pedido ENVIADO\"))\n                .given(cancelarPedido).ejecutar(any());\n\n        mockMvc.perform(post(\"/api/pedidos/{id}/cancelacion\", ID))\n                .andExpect(status().isConflict());\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PedidoController",
+          "distractores": [
+            "CancelarPedidoService",
+            "BeanConfiguration",
+            "PedidosApplication"
+          ],
+          "porque": "El slice carga solo el adaptador web que se prueba."
+        },
+        "2": {
+          "correcta": "CancelarPedidoUseCase",
+          "distractores": [
+            "CancelarPedidoService",
+            "PedidoRepository",
+            "PedidoJpaRepository"
+          ],
+          "porque": "El controlador depende del puerto de entrada: ese es el que se dobla, no el servicio que lo implementa ni los puertos de salida."
+        },
+        "3": {
+          "correcta": "TransicionDeEstadoInvalidaException",
+          "distractores": [
+            "PedidoNoEncontradoException",
+            "PedidoException",
+            "IllegalStateException"
+          ],
+          "porque": "Es la excepción de dominio que el advice traduce a 409. «No encontrado» va a 404 y una `PedidoException` genérica a 422."
+        }
+      },
+      "explicacion": "El slice web carga el controlador y el advice; el caso de uso es un doble del puerto de entrada al que se le hace lanzar la excepción de dominio. El test comprueba la traducción a HTTP, no la regla."
+    },
+    {
+      "id": "d5-e34",
+      "tipo": "ordenar",
+      "concepto": "d5-test-adaptador-in",
+      "dificultad": 2,
+      "enunciado": "Un test `@WebMvcTest` envía `POST /api/pedidos` con el cuerpo `{}`. Ordena lo que ocurre.",
+      "pasos": [
+        "MockMvc despacha la petición a la ruta de `PedidoController`, sin servidor real",
+        "Jackson convierte el JSON en un `CrearPedidoRequest` con `clienteId` nulo",
+        "La validación de la petición rechaza el `clienteId` nulo",
+        "El `@RestControllerAdvice` traduce el error a un 400 con `ProblemDetail`",
+        "El test comprueba el 400 y que el caso de uso no recibió ninguna llamada"
+      ],
+      "explicacion": "La validación de formato vive en el adaptador de entrada: una petición mal formada se rechaza antes de llegar al puerto. Por eso el test afirma, además del 400, que el caso de uso no tuvo ninguna interacción."
+    },
+    {
+      "id": "d5-e35",
+      "tipo": "test",
+      "concepto": "d5-test-adaptador-out",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Cómo se prueba el adaptador `PedidoPersistenceAdapter` según la estrategia del curso?",
+      "opciones": [
+        {
+          "texto": "Contra un PostgreSQL real arrancado en Docker desde el test",
+          "correcta": true,
+          "porque": "Sus bugs son de traducción (mapeo, esquema, tipos) y solo aparecen contra la misma base de datos que producción."
+        },
+        {
+          "texto": "Con un mock de `PedidoJpaRepository` y un `verify` de `save`",
+          "porque": "Solo demuestra que se llamó a `save`, lo único que no puede fallar; el mapeo y la BD quedan sin probar."
+        },
+        {
+          "texto": "Contra H2 en memoria, que es más rápida y equivalente",
+          "porque": "H2 no es PostgreSQL: tipos, precisión de fechas y SQL difieren. «Funciona en H2» no es «funciona en PostgreSQL»."
+        },
+        {
+          "texto": "No se prueba aparte: ya lo ejercitan los tests de caso de uso",
+          "porque": "Los tests de caso de uso usan el fake en memoria; nunca tocan el adaptador real."
+        }
+      ],
+      "explicacion": "El adaptador se prueba contra la tecnología real; el puerto, contra un doble. Nunca al revés. Testcontainers da un PostgreSQL de verdad, con las migraciones de producción, solo para el test."
+    },
+    {
+      "id": "d5-e36",
+      "tipo": "multi",
+      "concepto": "d5-test-adaptador-out",
+      "dificultad": 2,
+      "pregunta": "Los tests de `PedidoPersistenceAdapter` corren contra PostgreSQL real: el contrato del puerto y un test de mapeo que lee las columnas con SQL. ¿Qué fallos detectan que un mock de `PedidoJpaRepository` dejaría pasar?",
+      "opciones": [
+        {
+          "texto": "La relación entre pedido y líneas está mal mapeada en la entidad JPA",
+          "correcta": true,
+          "porque": "Con un mock nadie ejecuta el mapeo; contra la BD, el guardado o la lectura fallan."
+        },
+        {
+          "texto": "Falta una columna en la migración Flyway",
+          "correcta": true,
+          "porque": "El esquema real se crea con las migraciones de producción; si no casa con las entidades, se ve."
+        },
+        {
+          "texto": "Al guardar dos veces el mismo pedido se duplican sus líneas",
+          "correcta": true,
+          "porque": "Es un bug de configuración del cascade que solo aparece al persistir de verdad."
+        },
+        {
+          "texto": "El estado se guarda como ordinal en vez de como texto",
+          "correcta": true,
+          "porque": "El test de mapeo lee la columna con SQL y espera el texto `CONFIRMADO`; un mock no guarda nada."
+        },
+        {
+          "texto": "`Pedido.confirmar()` acepta un pedido sin líneas",
+          "porque": "Es una regla de dominio: se caza en `PedidoTest`, sin base de datos."
+        },
+        {
+          "texto": "El controlador responde 500 en vez de 404 si el pedido no existe",
+          "porque": "Es mapeo de errores HTTP: lo caza el `@WebMvcTest`."
+        }
+      ],
+      "explicacion": "Los bugs de un adaptador son de traducción y solo se ven contra la tecnología real. Un mock de Spring Data prueba que llamaste a la librería, no que la uses bien. Y cada capa caza lo suyo: el test de persistencia no prueba reglas ni HTTP."
+    },
+    {
+      "id": "d5-e37",
+      "tipo": "cazar",
+      "concepto": "d5-test-adaptador-out",
+      "dificultad": 2,
+      "enunciado": "Este test del adaptador de persistencia pasa aunque el mapeo esté roto. Marca las dos líneas responsables: el doble mal elegido y la comprobación que no demuestra nada.",
+      "contexto": "src/test/java/.../adapter/out/persistence/PedidoPersistenceAdapterTest.java",
+      "codigo": "@ExtendWith(MockitoExtension.class)\nclass PedidoPersistenceAdapterTest {\n\n    @Mock PedidoJpaRepository jpaRepository;\n    @InjectMocks PedidoPersistenceAdapter adapter;\n\n    @Test\n    void guarda() {\n        Pedido pedido = PedidoMother.borradorConLineas();\n\n        adapter.guardar(pedido);\n\n        verify(jpaRepository).save(any(PedidoJpaEntity.class));\n    }\n}",
+      "culpables": [
+        {
+          "linea": 4,
+          "porque": "Mock de Spring Data: no mockees lo que no es tuyo. Con él no se ejecuta ni el mapeo ni una sola sentencia SQL."
+        },
+        {
+          "linea": 13,
+          "porque": "Comprueba que se llamó a `save`, lo único que no puede fallar. Pasa aunque falte una columna o el cascade duplique líneas."
+        }
+      ],
+      "explicacion": "Mockear Spring Data deja sin probar justo lo que puede fallar (mapeo, esquema, cascade) y ata el test a la librería. El adaptador de salida se prueba contra la infraestructura real."
+    },
+    {
+      "id": "d5-e38",
+      "tipo": "clasificar",
+      "concepto": "d5-test-adaptador-out",
+      "dificultad": 2,
+      "enunciado": "Convención del curso: lo que no necesita Docker ni red es `*Test` y corre con `./mvnw test`; lo que necesita Docker o red es `*IT` y corre con `./mvnw verify`. ¿Dónde cae cada test?",
+      "categorias": [
+        {
+          "id": "test",
+          "nombre": "`*Test` (sin Docker ni red)"
+        },
+        {
+          "id": "it",
+          "nombre": "`*IT` (necesita Docker o red)"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Reglas de `Pedido` con JUnit y AssertJ",
+          "categoria": "test"
+        },
+        {
+          "texto": "`CancelarPedidoService` con fakes en memoria",
+          "categoria": "test"
+        },
+        {
+          "texto": "`PedidoController` con `@WebMvcTest`",
+          "categoria": "test",
+          "porque": "Arranca un contexto parcial, pero no necesita Docker y tarda poco."
+        },
+        {
+          "texto": "Contrato de `PedidoRepository` contra el fake",
+          "categoria": "test",
+          "porque": "La misma batería, ejecutada en memoria: milisegundos."
+        },
+        {
+          "texto": "Reglas ArchUnit sobre el código compilado",
+          "categoria": "test"
+        },
+        {
+          "texto": "Contrato de `PedidoRepository` contra PostgreSQL",
+          "categoria": "it",
+          "porque": "Necesita un contenedor con la base de datos real."
+        },
+        {
+          "texto": "`StripeLikePasarelaAdapter` por HTTP real contra un servidor WireMock",
+          "categoria": "it",
+          "porque": "No hay Docker, pero sí HTTP real contra un servidor de pega: red. En el curso es `StripeLikePasarelaAdapterIT`."
+        },
+        {
+          "texto": "Flujo completo por HTTP con la aplicación arrancada y PostgreSQL",
+          "categoria": "it"
+        }
+      ],
+      "explicacion": "La frontera práctica no es «unitario contra integración» sino «¿necesita Docker o red?». Por eso el `@WebMvcTest` es `*Test` aunque arranque un contexto parcial, y el test con WireMock es `*IT` aunque no use Docker. Así `./mvnw test` da feedback en segundos y la integración corre en `verify`."
+    },
+    {
+      "id": "d5-e39",
+      "tipo": "multi",
+      "concepto": "d5-e2e",
+      "dificultad": 2,
+      "pregunta": "¿Qué debe demostrar un test end-to-end en una arquitectura hexagonal, porque ningún otro test puede hacerlo?",
+      "opciones": [
+        {
+          "texto": "Que `BeanConfiguration` monta cada caso de uso con sus adaptadores reales",
+          "correcta": true,
+          "porque": "El cableado solo se ejercita arrancando la aplicación completa."
+        },
+        {
+          "texto": "Que un camino feliz atraviesa HTTP, aplicación, dominio y PostgreSQL",
+          "correcta": true,
+          "porque": "Es la prueba de que las piezas, probadas por separado, encajan."
+        },
+        {
+          "texto": "Que las transacciones y la configuración (Flyway, Jackson) funcionan juntas",
+          "correcta": true,
+          "porque": "Cada slice carga solo su parte: que transacciones, Flyway y Jackson funcionen a la vez solo se ve con la aplicación entera."
+        },
+        {
+          "texto": "Que cada transición de estado inválida devuelve un 409",
+          "porque": "Las reglas ya están en el dominio y el mapeo a 409 en el `@WebMvcTest`; repetirlo aquí cuesta segundos y no protege nada nuevo."
+        },
+        {
+          "texto": "Que el adaptador de pago envía el importe en céntimos",
+          "porque": "Eso lo protege el test del adaptador con WireMock; en el E2E los terceros se doblan."
+        },
+        {
+          "texto": "Que el total del pedido suma bien todos los subtotales",
+          "porque": "Cálculo de dominio: se prueba en milisegundos en `PedidoTest`."
+        }
+      ],
+      "explicacion": "Un E2E prueba solo lo que nadie más puede: cableado, configuración conjunta y un camino feliz por caso de uso. Las variantes y los errores ya están cubiertos más abajo en la pirámide."
+    },
+    {
+      "id": "d5-e40",
+      "tipo": "vf",
+      "concepto": "d5-e2e",
+      "dificultad": 2,
+      "afirmacion": "Anotar con `@Transactional` un test E2E que llama por HTTP a la aplicación arrancada en un puerto aleatorio hace que, al terminar, se deshaga lo que guardó la petición.",
+      "respuesta": false,
+      "explicacion": "El servidor procesa la petición en otro hilo, con su propia transacción: el rollback del test no la alcanza. Los E2E no limpian solos; se usan ids aleatorios o se borran los datos antes de cada test."
+    },
+    {
+      "id": "d5-e41",
+      "tipo": "ordenar",
+      "concepto": "d5-e2e",
+      "dificultad": 3,
+      "enunciado": "Ordena el recorrido del test end-to-end que confirma un pedido.",
+      "pasos": [
+        "El test guarda un pedido en borrador con una línea a través de `PedidoRepository`",
+        "El test lanza por HTTP `POST /api/pedidos/{id}/confirmacion`",
+        "`PedidoController` traduce la ruta a un `ConfirmarPedidoCommand`",
+        "`ConfirmarPedidoService` carga el pedido y le pide `confirmar()`",
+        "El servicio guarda el pedido confirmado a través de `PedidoPersistenceAdapter`",
+        "El servicio publica `PedidoConfirmado` en un publicador que es un doble",
+        "El test recibe un 204 y lee de la base de datos que el estado es CONFIRMADO"
+      ],
+      "explicacion": "Arrange por el puerto, act por HTTP, assert por ambos. Preparar el estado con el repositorio es más rápido y estable que encadenar llamadas HTTP; y dentro, el servicio guarda antes de publicar."
+    },
+    {
+      "id": "d5-e42",
+      "tipo": "cazar",
+      "concepto": "d5-e2e",
+      "dificultad": 3,
+      "enunciado": "Este E2E es lento, inestable, cree que limpia sus datos y no prueba contra la base de datos de producción. Marca las cuatro líneas responsables.",
+      "contexto": "src/test/java/com/curso/pedidos/PedidoApiIT.java",
+      "codigo": "@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)\n@ActiveProfiles(\"h2\")\n@DirtiesContext(classMode = ClassMode.AFTER_EACH_TEST_METHOD)\n@Transactional\nclass PedidoApiIT {\n\n    @Autowired TestRestTemplate rest;\n    @Autowired PedidoRepository pedidoRepository;\n\n    @Test\n    void confirmar_un_pedido_lo_persiste() throws Exception {\n        Pedido pedido = unPedido().conIdAleatorio()\n                .conUnaLineaCualquiera().build();\n        pedidoRepository.guardar(pedido);\n\n        rest.postForEntity(\"/api/pedidos/{id}/confirmacion\",\n                null, Void.class, pedido.id().valor());\n        Thread.sleep(2000);\n\n        var leido = pedidoRepository.buscarPorId(pedido.id()).orElseThrow();\n        assertThat(leido.estado()).isEqualTo(EstadoPedido.CONFIRMADO);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 2,
+          "porque": "H2 no es PostgreSQL, y el E2E es justo donde más importa la base de datos real."
+        },
+        {
+          "linea": 3,
+          "porque": "Destruye el contexto tras cada test: cada método arranca Spring de cero."
+        },
+        {
+          "linea": 4,
+          "porque": "No deshace lo que hace la petición, que corre en otro hilo con otra transacción: solo da falsa sensación de limpieza. Y lo que el test guarda en su propia transacción, sin confirmar, puede no verlo el servidor."
+        },
+        {
+          "linea": 18,
+          "porque": "Esperar a ciegas es lento cuando sobra e insuficiente cuando falta: test inestable garantizado."
+        }
+      ],
+      "explicacion": "Un E2E usa la misma base de datos que producción, comparte contexto con el resto de la suite, no confía en `@Transactional` para limpiar y nunca espera con `Thread.sleep`."
+    },
+    {
+      "id": "d5-e43",
+      "tipo": "dependencia",
+      "concepto": "d5-e2e",
+      "dificultad": 1,
+      "origen": {
+        "zona": "config",
+        "nombre": "BeanConfiguration"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "servicio",
+        "nombre": "CancelarPedidoService"
+      },
+      "permitida": true,
+      "explicacion": "La configuración es el único sitio que conoce a todos: crea el servicio con `new` y le pasa los adaptadores que implementan sus puertos. Que ese cableado sea correcto es precisamente lo que demuestra el E2E."
+    },
+    {
+      "id": "d5-e44",
+      "tipo": "test",
+      "concepto": "d5-archunit",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Qué papel tiene ArchUnit en la suite de tests de una aplicación hexagonal?",
+      "opciones": [
+        {
+          "texto": "Convierte las reglas de dependencia en tests que rompen el build",
+          "correcta": true,
+          "porque": "Las reglas dejan de vivir en un README: si alguien mete `@Entity` en el dominio, falla un test con un mensaje que explica por qué."
+        },
+        {
+          "texto": "Mide qué porcentaje de líneas y de ramas ejecutan los tests de la suite",
+          "porque": "Eso es la cobertura, que mide JaCoCo."
+        },
+        {
+          "texto": "Altera el código de producción para ver si algún test lo detecta",
+          "porque": "Eso es mutation testing, con PIT."
+        },
+        {
+          "texto": "Comprueba en ejecución que los beans están bien cableados",
+          "porque": "ArchUnit analiza el código compilado, no arranca nada; el cableado lo demuestra el E2E."
+        }
+      ],
+      "explicacion": "ArchUnit es la red de seguridad arquitectónica: vigila que las dependencias sigan apuntando hacia dentro a lo largo del tiempo. La arquitectura deja de ser una opinión y pasa a ser un test."
+    },
+    {
+      "id": "d5-e45",
+      "tipo": "test",
+      "concepto": "d5-archunit",
+      "dificultad": 3,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "El equipo decide, a sabiendas, anotar los casos de uso con `@Service` y `@Transactional`. La regla ArchUnit «dominio y aplicación libres de frameworks» empieza a fallar. ¿Qué se hace con ella?",
+      "opciones": [
+        {
+          "texto": "Relajarla de forma explícita para esos paquetes de Spring",
+          "correcta": true,
+          "porque": "La excepción queda escrita en el test: la regla documenta la decisión y sigue cazando cualquier otro uso de framework."
+        },
+        {
+          "texto": "Borrarla, porque ya no refleja cómo ha decidido trabajar el equipo",
+          "porque": "Sin la regla, mañana entra JPA en el dominio y nadie se entera."
+        },
+        {
+          "texto": "Desactivar ese test hasta que alguien quite las anotaciones",
+          "porque": "Una regla desactivada no protege nada, y la decisión queda sin documentar."
+        },
+        {
+          "texto": "Mover los casos de uso al paquete `infrastructure`",
+          "porque": "Es esconder la violación cambiando de carpeta: la aplicación dejaría de ser una capa propia."
+        }
+      ],
+      "explicacion": "Una decisión pragmática es aceptable si el equipo la toma a sabiendas y la deja por escrito. En ArchUnit eso significa relajar la regla solo para lo acordado, no eliminarla: la regla documenta la decisión."
+    },
+    {
+      "id": "d5-e46",
+      "tipo": "huecos",
+      "concepto": "d5-archunit",
+      "dificultad": 3,
+      "enunciado": "Completa dos reglas ArchUnit del proyecto: la que impide que un controlador se salte el caso de uso y la que mantiene el núcleo libre de frameworks.",
+      "codigo": "// Un adaptador de entrada invoca casos de uso, no repositorios\nnoClasses().that().resideInAPackage(\"{{1}}\")\n        .should().dependOnClassesThat()\n        .resideInAPackage(\"{{2}}\");\n\n// El núcleo se prueba y se reutiliza sin infraestructura\nnoClasses().that().resideInAnyPackage(\"..domain..\", \"{{3}}\")\n        .should().dependOnClassesThat()\n        .resideInAnyPackage(\"org.springframework..\", \"{{4}}\");",
+      "huecos": {
+        "1": {
+          "correcta": "..infrastructure.adapter.in..",
+          "distractores": [
+            "..infrastructure.adapter.out..",
+            "..application.port.in..",
+            "..domain.."
+          ],
+          "porque": "La regla habla de los adaptadores de entrada: los controladores."
+        },
+        "2": {
+          "correcta": "..application.port.out..",
+          "distractores": [
+            "..application.port.in..",
+            "..domain.model..",
+            "org.springframework.web.."
+          ],
+          "porque": "Lo prohibido es el puerto de salida: los repositorios. El de entrada es justo lo que el controlador debe usar, el modelo de dominio viaja en comandos y respuestas, y Spring Web es su propia tecnología."
+        },
+        "3": {
+          "correcta": "..application..",
+          "distractores": [
+            "..infrastructure..",
+            "..adapter.in.web..",
+            "..infrastructure.config.."
+          ],
+          "porque": "Dominio y aplicación forman el núcleo; la infraestructura es precisamente donde viven los frameworks."
+        },
+        "4": {
+          "correcta": "jakarta.persistence..",
+          "distractores": [
+            "java.time..",
+            "java.util..",
+            "..domain.model.."
+          ],
+          "porque": "JPA es framework. El JDK y el propio dominio nunca están prohibidos."
+        }
+      },
+      "explicacion": "Cada regla dice quién no puede depender de quién. Los adaptadores de entrada no tocan puertos de salida; dominio y aplicación no tocan Spring ni JPA. El JDK y el propio dominio nunca están prohibidos."
+    },
+    {
+      "id": "d5-e47",
+      "tipo": "dependencia",
+      "concepto": "d5-archunit",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "PedidoController"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PedidoRepository"
+      },
+      "permitida": false,
+      "explicacion": "Un adaptador de entrada invoca casos de uso (puertos de entrada), no repositorios. Si el controlador cargara el pedido y llamara a `cancelar()` él mismo, se saltaría la orquestación del servicio; una regla ArchUnit del curso lo impide."
+    },
+    {
+      "id": "d5-e48",
+      "tipo": "dependencia",
+      "concepto": "d5-archunit",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "relacion": "anota con",
+      "destino": {
+        "zona": "framework",
+        "nombre": "jakarta.persistence.Entity"
+      },
+      "permitida": false,
+      "explicacion": "Anotar el dominio con JPA lo «infecta», y con las reglas del curso la regla ArchUnit «dominio y aplicación libres de frameworks» rompe el build. La entidad JPA es `PedidoJpaEntity`, un detalle del adaptador de persistencia."
+    },
+    {
+      "id": "d5-e49",
+      "tipo": "test",
+      "concepto": "d5-cobertura-mutacion",
+      "dificultad": 1,
+      "pregunta": "JaCoCo marca un 100 % de líneas cubiertas en el paquete `domain`. ¿Qué puedes afirmar con ese dato?",
+      "opciones": [
+        {
+          "texto": "Que todas las líneas se ejecutaron en algún test, nada más",
+          "correcta": true,
+          "porque": "La cobertura dice qué se ejecutó, no qué se verificó: con aserciones vacías también daría 100 %."
+        },
+        {
+          "texto": "Que cualquier cambio en una regla de negocio haría fallar un test",
+          "porque": "Eso lo mide el mutation testing: PIT cambia el código y mira si algún test lo nota."
+        },
+        {
+          "texto": "Que el dominio no depende de Spring ni de JPA",
+          "porque": "Eso lo comprueba ArchUnit; la cobertura no mira dependencias."
+        },
+        {
+          "texto": "Que ya no hace falta probar los casos de uso ni los adaptadores",
+          "porque": "La cobertura del dominio no dice nada de la orquestación ni de la traducción de los adaptadores."
+        }
+      ],
+      "explicacion": "La cobertura es un detector de código no probado, no una medida de calidad. Sirve para encontrar huecos; para saber si los tests protegen de verdad está PIT, aplicado al dominio."
+    },
+    {
+      "id": "d5-e50",
+      "tipo": "vf",
+      "concepto": "d5-cobertura-mutacion",
+      "dificultad": 1,
+      "afirmacion": "Si los tests de `Pedido` ejecutan todas las líneas de `anadirLinea`, queda garantizado que alguno fallará si alguien cambia un `>=` por un `>` en el límite de líneas.",
+      "respuesta": false,
+      "explicacion": "Ejecutar una línea no es verificarla. Ese cambio es un mutante típico: solo lo mata un test de frontera, justo en el límite. Detectar mutantes supervivientes es el trabajo de PIT, no de la cobertura."
+    },
+    {
+      "id": "d5-e51",
+      "tipo": "ordenar",
+      "concepto": "d5-cobertura-mutacion",
+      "dificultad": 3,
+      "enunciado": "Añades la regla «un pedido no puede tener más de 20 líneas» empezando por el test. Ordena lo que ocurre hasta que la regla queda bien protegida.",
+      "pasos": [
+        "Escribes un test que añade una línea a un pedido con 25 y espera `PedidoException`: falla",
+        "Añades el guard `lineas.size() >= MAX_LINEAS` en `anadirLinea`: el test pasa",
+        "Ejecutas PIT sobre el dominio: sobrevive el mutante que cambia `>=` por `>`",
+        "Añades el test de frontera: con 20 líneas, la siguiente se rechaza",
+        "Vuelves a ejecutar PIT y el mutante muere"
+      ],
+      "explicacion": "Primero el test (rojo), luego el código (verde). Con el test de 25 líneas la cobertura ya era completa, pero no distinguía `>=` de `>`: el mutante superviviente señala el test de frontera que faltaba."
+    },
+    {
+      "id": "d5-e52",
+      "tema": "test-regla-del-agregado",
+      "tipo": "test",
+      "concepto": "d5-regla-sitio-barato",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "Se añade el caso de uso `CancelarPedido`. ¿En qué test se comprueba la regla «un pedido PAGADO se puede cancelar y uno ENVIADO no»?",
+      "opciones": [
+        {
+          "texto": "En el test del agregado `Pedido`, sin dobles ni Spring",
+          "correcta": true,
+          "porque": "Es una regla de negocio y vive en la entidad: se prueba donde está, en milisegundos."
+        },
+        {
+          "texto": "En el `@WebMvcTest` de `PedidoController`, esperando 204 o 409",
+          "porque": "El controlador solo traduce: ahí el caso de uso es un doble, así que la regla ni se ejecuta."
+        },
+        {
+          "texto": "En un E2E por cada estado, contra PostgreSQL real",
+          "porque": "Segundos por test para una regla que no depende de HTTP ni de la base de datos."
+        },
+        {
+          "texto": "En el test de `PedidoPersistenceAdapter`, guardando cada estado",
+          "porque": "La persistencia comprueba que un estado se guarda y se recupera, no qué transiciones son válidas."
+        }
+      ],
+      "explicacion": "Una regla, un test, en el sitio más barato posible. Las reglas de negocio viven en el dominio y se prueban en el dominio; las demás capas confían en él y prueban solo lo suyo."
+    },
+    {
+      "id": "d5-e53",
+      "tipo": "emparejar",
+      "concepto": "d5-regla-sitio-barato",
+      "dificultad": 3,
+      "enunciado": "Une cada fallo con el test más barato de la suite capaz de detectarlo.",
+      "pares": [
+        {
+          "izq": "`Pedido.cancelar()` deja cancelar un pedido ENVIADO",
+          "der": "Test del agregado con JUnit y AssertJ"
+        },
+        {
+          "izq": "El servicio cancela el pedido pero olvida guardarlo",
+          "der": "Test del caso de uso con un fake que devuelve copias"
+        },
+        {
+          "izq": "Una transición inválida llega al cliente como 500",
+          "der": "Slice web con el caso de uso doblado"
+        },
+        {
+          "izq": "La columna de estado es demasiado corta para un valor",
+          "der": "Contrato del repositorio contra PostgreSQL"
+        },
+        {
+          "izq": "La pasarela recibe el importe en euros y no en céntimos",
+          "der": "Test del adaptador de pago contra WireMock"
+        },
+        {
+          "izq": "`BeanConfiguration` no registra el nuevo caso de uso",
+          "der": "End-to-end con la aplicación arrancada"
+        }
+      ],
+      "explicacion": "Cada tipo de test caza una familia de fallos: reglas en el dominio, orquestación en el caso de uso, traducción HTTP en el slice web, mapeo en persistencia, protocolo en WireMock y cableado en el E2E."
+    },
+    {
+      "id": "d5-e54",
+      "tipo": "multi",
+      "concepto": "d5-regla-sitio-barato",
+      "dificultad": 3,
+      "pregunta": "El proyecto ya tiene la suite completa de `ConfirmarPedido`, incluido el contrato de `PedidoRepository`. Añades el caso de uso `CancelarPedido`. ¿Qué tests nuevos hacen falta?",
+      "opciones": [
+        {
+          "texto": "Tests de `Pedido.cancelar()` para los estados cancelables y los que no",
+          "correcta": true,
+          "porque": "Las reglas nuevas viven en el dominio y ahí se prueban."
+        },
+        {
+          "texto": "Tests de `CancelarPedidoService` con fakes: efectos y caminos de error",
+          "correcta": true,
+          "porque": "Hay orquestación nueva: guardar, publicar `PedidoCancelado`, notificar, y no hacer nada de eso si algo falla."
+        },
+        {
+          "texto": "Tests del nuevo endpoint en el `@WebMvcTest`: 204, 404 y 409",
+          "correcta": true,
+          "porque": "Hay una ruta nueva, con su traducción a comando y a códigos HTTP."
+        },
+        {
+          "texto": "Un único E2E que cancele un pedido por HTTP",
+          "correcta": true,
+          "porque": "Demuestra que el nuevo caso de uso está cableado y que la ruta está expuesta."
+        },
+        {
+          "texto": "Un test de integración de persistencia propio para la cancelación",
+          "porque": "El caso de uso usa el mismo puerto: el contrato de `PedidoRepository` ya cubre guardar y recuperar. Cero líneas nuevas."
+        },
+        {
+          "texto": "E2E adicionales para el 404 y el 409 de la cancelación",
+          "porque": "Ya los cubren el slice web y el dominio; otro E2E cuesta segundos y no protege nada nuevo."
+        },
+        {
+          "texto": "Un test del controlador que compruebe que un pedido PAGADO se cancela",
+          "porque": "Eso es dominio. En el test del controlador el caso de uso es un doble."
+        }
+      ],
+      "explicacion": "Un caso de uso nuevo añade tests donde añade comportamiento: dominio, servicio, endpoint y un E2E del camino feliz. Donde reutiliza piezas ya probadas, como el puerto de persistencia con su contrato, no añade nada."
+    },
+    {
+      "id": "d5-e55",
+      "tipo": "vf",
+      "concepto": "d5-dobles-meszaros",
+      "dificultad": 2,
+      "afirmacion": "Un `mock(CatalogoProductos.class)` configurado con `when(...).thenReturn(...)`, y sin ningún `verify`, es en rigor un mock.",
+      "respuesta": false,
+      "explicacion": "Visto en clase: Mockito llama «mock» a todo, pero un doble que solo responde y que nadie verifica es un **stub**. El mock de Meszaros es el que verifica interacciones. Conviene distinguirlo para hablar con precisión en las revisiones de código.",
+      "enClase": true
+    },
+    {
+      "id": "d5-e56",
+      "tipo": "vf",
+      "concepto": "d5-cobertura-mutacion",
+      "dificultad": 2,
+      "afirmacion": "El mutation testing con PIT debe ejecutarse en cada build, igual que los tests unitarios.",
+      "respuesta": false,
+      "explicacion": "PIT es caro: ejecuta la suite una vez por mutante. Se aplica al dominio, que se prueba rápido, y basta un job nocturno o una ejecución antes de una release. En clase, Pedro contó que lo usa antes de refactorizar clases grandes: un 100 % de cobertura no vale nada si la mutación no lo respalda.",
+      "enClase": true
+    }
+  ]
+}

@@ -1,0 +1,1200 @@
+{
+  "dia": 7,
+  "titulo": "Hexagonal vs Clean vs Vertical Slice",
+  "subtitulo": "Poner la hexagonal al lado de sus competidoras, medir el mismo caso de uso en las tres y aprender a elegir con criterio, también cuándo no elegirla.",
+  "mantra": "Hexagonal y Clean discuten hacia dónde apuntan las flechas; Vertical Slice discute por dónde se corta la tarta. Elige con criterio, no con camiseta.",
+  "conceptos": [
+    {
+      "id": "d7-familia-dip",
+      "titulo": "Hexagonal, Clean y Onion: familia, no rivales",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Hexagonal, Clean Architecture y Onion son la misma idea con énfasis distintos: la inversión de dependencias (DIP) aplicada a toda la arquitectura. «¿Hexagonal o Clean?» es una falsa dicotomía.",
+      "detalle": [
+        "Cambia el dibujo: hexagonal habla de dentro y fuera, Clean de círculos y Onion de capas de cebolla. En las tres las dependencias apuntan al centro y el negocio no conoce la tecnología.",
+        "En las tres la salida se invierte: el núcleo define la interfaz y un adaptador de fuera la implementa. Hexagonal la llama puerto de salida; Clean, gateway.",
+        "La diferencia práctica es cómo sale el resultado. En hexagonal el caso de uso devuelve un valor o lanza una excepción; en Clean se lo entrega a un **Presenter**, que lo prepara para la vista."
+      ],
+      "trampa": "Mezclar vocabularios a medias: un `PedidoGatewayAdapterPortImpl` delata a un equipo que no ha decidido cómo hablar. Elegid un vocabulario y documentadlo.",
+      "mantra": "Hexagonal y Clean no son rivales: son primas que comparten apellido, Inversión de Dependencias.",
+      "fuente": "docs/day-07/02-hexagonal-vs-clean.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-vertical-slice",
+      "titulo": "Vertical Slice: lo que cambia junto, vive junto",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Vertical Slice Architecture (VSA) organiza el código por feature, no por capa técnica. Cada feature es una **slice** (rebanada) que va de la entrada HTTP a la base de datos y decide sola cómo resolverse.",
+      "detalle": [
+        "Regla de oro: **minimizar el acoplamiento entre slices y maximizarlo dentro de cada slice**. Añadir una feature es añadir código, no modificar código compartido.",
+        "Versión extrema: un fichero por feature. `ConfirmarPedido.java` contiene el endpoint, el handler con las reglas y el SQL, y sus errores, todo como clases anidadas.",
+        "El precio de la versión extrema: no hay clase `Pedido` ni puertos. Las reglas son `if` dentro del handler, pegadas a Spring y al SQL. Es un acoplamiento total y asumido, no un descuido."
+      ],
+      "ejemplo": {
+        "titulo": "Toda la aplicación en VSA extremo",
+        "codigo": "features/\n├── crearpedido/CrearPedido.java          <- 1 fichero = 1 feature\n├── anadirlinea/AnadirLinea.java\n├── confirmarpedido/ConfirmarPedido.java\n│     ├─ record Command, Response, PedidoConfirmado\n│     ├─ @RestController Endpoint\n│     ├─ @Component Handler   (reglas + SQL + @Transactional)\n│     └─ errores: NoEncontrado, Rechazado\n├── consultarpedido/ConsultarPedido.java\n└── cancelarpedido/CancelarPedido.java\nshared/ClockConfig.java                   <- lo mínimo compartido"
+      },
+      "trampa": "Que una slice inyecte el handler de otra para reutilizarlo. Es justo el acoplamiento que la regla de oro prohíbe: si necesita un dato, lo lee con su propio SQL.",
+      "fuente": "docs/day-07/03-vertical-slice-architecture.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-dos-ejes",
+      "titulo": "Dos ejes: las flechas y el corte",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Hexagonal y Clean responden a «¿hacia dónde apuntan las dependencias?»; Vertical Slice, a «¿por dónde corto el código?». Son ejes distintos, y por eso se pueden combinar.",
+      "detalle": [
+        "Eje de las **dependencias**: invertidas o directas. En hexagonal, Clean y Onion el negocio no conoce la tecnología. En las capas clásicas y en VSA extremo sí la conoce.",
+        "Eje del **corte**: por capa o por feature. En hexagonal y Clean una feature nueva toca un trocito de casi cada capa. En Vertical Slice es una columna nueva que no toca a las demás.",
+        "Los dos ejes se cruzan. Dependencias invertidas con corte por feature da el híbrido, «slices con núcleo hexagonal»: un paquete por feature, con dominio y puertos compartidos."
+      ],
+      "ejemplo": {
+        "titulo": "Los dos ejes cruzados: cuatro casillas",
+        "codigo": "                POR CAPA             POR FEATURE\nINVERTIDAS      Hexagonal / Clean    Slices con núcleo hexagonal\nDIRECTAS        Capas clásicas       VSA extremo"
+      },
+      "trampa": "Plantear «hexagonal o vertical slice» como si fueran excluyentes. Compiten en preguntas distintas, y lo que más se ve en proyectos reales es una mezcla de las dos.",
+      "mantra": "Elige con criterio, no con camiseta.",
+      "fuente": "docs/day-07/00-README.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-coste-se-mueve",
+      "titulo": "El coste no desaparece: se mueve",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Ninguna arquitectura sale gratis. Hexagonal paga por adelantado en estructura, puertos y mappers, y abarata los cambios de infraestructura. Vertical Slice arranca barato y paga después en duplicación.",
+      "detalle": [
+        "Medido con `ConfirmarPedido`: Clean crea 8 ficheros, hexagonal 4 y VSA extremo 1. Menos ficheros no es menos código: en VSA las reglas y el SQL van dentro de cada feature y no se reutilizan.",
+        "La primera feature hexagonal es cara y la décima es barata, porque reutiliza dominio y adaptadores. En VSA la décima cuesta lo mismo que la primera.",
+        "Un recién llegado entrega antes en VSA. En hexagonal es más difícil que rompa una regla que no conocía, porque la regla vive en el dominio."
+      ],
+      "mantra": "El coste no desaparece: se mueve. Elige dónde quieres pagarlo.",
+      "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md"
+    },
+    {
+      "id": "d7-matriz-decision",
+      "titulo": "Cuándo elegir cada una (y cuándo no hexagonal)",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "No hay arquitectura correcta sin preguntar por el dominio, el equipo y la vida del sistema. Hexagonal compensa con negocio rico y vida larga; en un CRUD o un prototipo es sobreingeniería.",
+      "detalle": [
+        "**Hexagonal**: reglas de negocio ricas, vida de años y varios adaptadores o canales de entrada. **Clean** con Presenter, solo si además un mismo caso de uso sale por varias vistas (REST, HTML, PDF).",
+        "**Vertical Slice**: backoffice CRUD con muchas consultas, prototipos de vida corta y servicios de 2 o 3 endpoints con lógica trivial. Ahí el hexágono completo sale caro.",
+        "**Híbrido**: sistema grande con varios contextos de negocio (bounded contexts), como Pedidos, Pagos y Envíos. Un hexágono por contexto, organizado por feature por dentro."
+      ],
+      "trampa": "Descartar hexagonal porque «nunca hemos cambiado de base de datos». Su valor no es solo ese: es aislar las reglas de negocio y poder probarlas. La pregunta útil es si tu dominio es rico.",
+      "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-antipatrones",
+      "titulo": "Antipatrones: cómo se estropea cada arquitectura",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Cada estilo tiene su forma típica de degradarse. Reconocer el síntoma vale más que memorizar la estructura: un hexágono a medias paga todos los costes sin dar ningún beneficio.",
+      "detalle": [
+        "**Hexágono anémico**: `Pedido` solo tiene getters y setters y la lógica está en los servicios. Se paga la estructura sin un dominio que proteja las reglas.",
+        "**Puertos para todo**: `ClockPort` o `LoggerPort`, interfaces con una sola implementación que nunca cambiará. Una interfaz va donde hay un borde: algo externo o que quieres poder sustituir.",
+        "Las otras dos también se degradan. Clean, con **ceremonia en CRUD**: 8 ficheros para devolver una fila. Vertical Slice, con **Transaction Script duplicado**: la misma regla copiada en 6 handlers."
+      ],
+      "trampa": "Dar por buena una arquitectura porque los paquetes se llaman `domain`, `application` e `infrastructure`. Si las reglas están en los servicios, son las capas de siempre con más ficheros.",
+      "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-clean-regla-circulos",
+      "titulo": "Clean Architecture: una regla y cuatro círculos",
+      "zona": "todo",
+      "idea": "Clean Architecture (Robert C. Martin) dibuja el sistema en círculos con una sola regla: las dependencias de código fuente solo apuntan hacia dentro.",
+      "detalle": [
+        "Nada de un círculo interior puede nombrar algo de uno exterior. Si en el círculo de casos de uso aparece `ResponseEntity` o `@Entity`, la regla está rota.",
+        "De dentro afuera: **Entities** (`Pedido`), **Use Cases** (el Interactor, que implementa el caso de uso), **Interface Adapters** (Controller, Presenter) y **Frameworks & Drivers** (Spring, PostgreSQL).",
+        "El caso de uso solo orquesta: busca el pedido, llama a `pedido.confirmar()`, guarda y publica. La regla de negocio vive en la entidad."
+      ],
+      "ejemplo": {
+        "titulo": "MAL: el caso de uso que sabe de HTTP y de JPA",
+        "codigo": "public class ConfirmarPedidoService {\n    private final PedidoJpaRepository repo;        // detalle de BD\n    public ResponseEntity<?> confirmar(UUID id) {  // detalle web\n        PedidoJpaEntity e = repo.findById(id).orElseThrow();\n        if (e.getLineas().isEmpty()) {             // regla en el servicio\n            return ResponseEntity.unprocessableEntity().build();\n        }\n        e.setEstado(\"CONFIRMADO\");                 // modelo anémico\n        repo.save(e);\n        return ResponseEntity.ok().build();\n    }\n}"
+      },
+      "trampa": "Creer que Clean obliga a tener exactamente cuatro paquetes o cuatro módulos Maven. Los círculos son esquemáticos. Lo único innegociable es la regla de dependencia.",
+      "fuente": "docs/day-07/01-clean-architecture.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-boundaries-presenter",
+      "titulo": "Boundaries y Presenter: presentar, no devolver",
+      "zona": "aplicacion",
+      "idea": "En Clean el caso de uso no «devuelve»: «presenta». El Interactor llama a una interfaz de su propio círculo, el Output Boundary, y el Presenter la implementa.",
+      "detalle": [
+        "Es inversión de dependencias: la interfaz es de quien la necesita, el caso de uso. El Output Boundary es, en el fondo, un puerto de salida que apunta hacia la UI.",
+        "En la entrada, el Controller crea un **Request Model** y llama al **Input Boundary**, que es la interfaz del caso de uso. El **Interactor** la implementa.",
+        "En Spring lo habitual es otra cosa: devolver el Response Model y lanzar excepciones, sin Presenter. En la práctica, eso es hexagonal."
+      ],
+      "trampa": "Un Presenter singleton con estado: un `@Component` con un campo `viewModel`. Dos peticiones concurrentes se pisan el resultado, y los tests unitarios no lo detectan.",
+      "mantra": "El flujo de control entra y sale; las dependencias solo entran.",
+      "fuente": "docs/day-07/01-clean-architecture.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-diferencias-reales",
+      "titulo": "En qué difieren de verdad hexagonal y Clean",
+      "zona": "todo",
+      "idea": "Difieren en cuatro cosas, ninguna filosófica: simetría frente a anillos, interior libre frente a capas prescritas, el Presenter y la cantidad de vocabulario.",
+      "detalle": [
+        "**Presenter**: Clean modela la salida hacia la UI. En hexagonal el puerto de entrada devuelve o lanza, y traducen el controller y el `GlobalExceptionHandler`.",
+        "**Simetría**: hexagonal solo distingue dentro y fuera, con un lado que dirige y otro dirigido. Clean dibuja anillos por nivel de abstracción.",
+        "**Vocabulario**: `ConfirmarPedidoUseCase` es el Input Boundary, `ConfirmarPedidoService` el Interactor y `PedidoRepository` el Gateway. Clean trae más nombres y más ficheros."
+      ],
+      "trampa": "Copiar el Presenter «porque lo dice el libro» en una API REST de mapeo trivial: tres ficheros más por caso de uso sin beneficio.",
+      "fuente": "docs/day-07/02-hexagonal-vs-clean.md"
+    },
+    {
+      "id": "d7-refactor-dominio",
+      "titulo": "VSA: refactor hacia el dominio, ni antes ni nunca",
+      "zona": "dominio",
+      "idea": "En VSA se empieza simple dentro de la slice y se extrae al dominio cuando la lógica se repite, no antes. Si no se extrae nunca, degenera en Transaction Script duplicado.",
+      "detalle": [
+        "El olor es la misma regla en varias slices. `ConfirmarPedido`, `AnadirLinea` y `CancelarPedido` comprueban el estado con `if` sobre un `String`.",
+        "Primer paso: extraer el concepto a `shared/domain`. Por ejemplo, un enum `EstadoPedido` con `puedePasarA(destino)`.",
+        "Segundo paso, si aparecen más invariantes compartidas: un agregado `Pedido` que las slices de escritura cargan, invocan con `pedido.confirmar()` y guardan."
+      ],
+      "ejemplo": {
+        "titulo": "Primer paso: la regla repetida se muda a shared/domain",
+        "codigo": "// shared/domain/EstadoPedido.java\npublic enum EstadoPedido {\n    BORRADOR, CONFIRMADO, PAGADO, ENVIADO, CANCELADO;\n\n    public boolean puedePasarA(EstadoPedido destino) { ... }\n}\n\n// En ConfirmarPedido.Handler\nEstadoPedido actual = EstadoPedido.valueOf(estado);\nif (!actual.puedePasarA(EstadoPedido.CONFIRMADO)) {\n    throw new Rechazado(\"No se puede confirmar en \" + actual);\n}"
+      },
+      "trampa": "Extraer a la primera. Si a la segunda feature ya existen `shared/BaseHandler` y `shared/GenericRepository<T>`, has reconstruido la capa horizontal que querías evitar.",
+      "mantra": "Lo que cambia junto, vive junto. Y cuando se repite, se refactoriza hacia el dominio, no antes.",
+      "fuente": "docs/day-07/03-vertical-slice-architecture.md"
+    },
+    {
+      "id": "d7-tests-por-arquitectura",
+      "titulo": "Qué test toca en cada arquitectura",
+      "zona": "todo",
+      "idea": "Hexagonal y Clean viven de tests unitarios del dominio y del caso de uso, sin Spring ni base de datos. En VSA extremo el test principal es de integración por slice.",
+      "detalle": [
+        "Gracias a DIP, `ConfirmarPedidoService` solo conoce interfaces. El test le pasa dobles escritos a mano, como un repositorio en memoria, y tarda milisegundos.",
+        "En VSA extremo la slice es sobre todo orquestación de SQL. Simular `JdbcClient` sería comprobar que llamas a mocks, así que se prueba de punta a punta, de HTTP a SQL real.",
+        "Los tests de integración cazan bugs de mapeo y de SQL. Los unitarios cazan bugs de reglas con mucha más precisión."
+      ],
+      "fuente": "docs/day-07/03-vertical-slice-architecture.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-hibridos",
+      "titulo": "Híbridos: hexágono por contexto, slices por dentro",
+      "zona": "todo",
+      "idea": "La respuesta madura suele ser un híbrido: un hexágono por bounded context que protege el dominio, organizado por feature por dentro.",
+      "detalle": [
+        "El contexto `pedidos` comparte su `domain`, sus puertos de salida y sus adaptadores de salida. Cada feature es un paquete con dos ficheros: la slice y su controller.",
+        "Las escrituras pasan por dominio y puertos. Las lecturas, como `ConsultarPedido`, leen con SQL directo a un DTO. Es un CQRS ligero sin dos bases de datos.",
+        "Cualquier híbrido sin tests de arquitectura se degrada. ArchUnit vigila que las slices no dependan unas de otras y que el dominio no dependa de ninguna slice."
+      ],
+      "fuente": "docs/day-07/04-comparativa-hexagonal-clean-vertical-slice.md",
+      "enClase": true
+    },
+    {
+      "id": "d7-sistema-vs-aplicacion",
+      "titulo": "Sistema y aplicación: un hexágono por caja",
+      "zona": "todo",
+      "idea": "Microservicios, eventos o serverless son arquitectura de sistema: cuántos procesos hay y cómo se comunican. Hexagonal es arquitectura de aplicación: cómo se organiza el código dentro de cada uno.",
+      "detalle": [
+        "Cada microservicio es un hexágono con su dominio. Para Pedidos, el servicio de Pagos es un sistema externo más, igual que una base de datos.",
+        "El dominio no se comparte. Un `pedidos-domain.jar` usado por Pagos y Envíos es un monolito distribuido. Entre hexágonos solo viajan mensajes o HTTP.",
+        "Un monolito modular es un solo desplegable con un hexágono por módulo. Los módulos se integran por eventos y respetan sus fronteras como si fueran servicios."
+      ],
+      "mantra": "Microservicios, eventos o serverless deciden cuántas cajas hay. Hexagonal decide qué hay dentro de cada caja.",
+      "fuente": "docs/day-07/05-aplicacion-en-arquitecturas-modernas.md"
+    },
+    {
+      "id": "d7-adaptadores-modernos",
+      "titulo": "Kafka y serverless: más adaptadores, mismo hexágono",
+      "zona": "fuera",
+      "idea": "Kafka o una función Lambda son infraestructura: entran y salen por adaptadores. El caso de uso no sabe si le llama HTTP, un topic o una función.",
+      "detalle": [
+        "`PagoRecibidoKafkaListener` es un adaptador de entrada con el mismo papel que `PedidoController`. Traduce un mensaje del topic a un comando e invoca el puerto de entrada.",
+        "`KafkaPublicadorDeEventosAdapter` es un adaptador de salida. Implementa `PublicadorDeEventos` y traduce cada evento de dominio a un mensaje.",
+        "Añadir un segundo canal de entrada a `ConfirmarPedidoUseCase` es un fichero nuevo en `adapter.in`. Dominio y aplicación no cambian."
+      ],
+      "ejemplo": {
+        "titulo": "Un listener Kafka hace lo mismo que un controller: traducir",
+        "codigo": "@Component\nclass PagoRecibidoKafkaListener {\n    record PagoRecibidoMensaje(String pedidoId, String referenciaPago) {}\n    private final MarcarComoPagadoUseCase marcarComoPagado;\n    // constructor omitido\n\n    @KafkaListener(topics = \"pagos.eventos\", groupId = \"pedidos\")\n    void on(PagoRecibidoMensaje mensaje) {\n        var id = new PedidoId(UUID.fromString(mensaje.pedidoId()));\n        marcarComoPagado.ejecutar(new MarcarComoPagadoCommand(id));\n    }\n}"
+      },
+      "trampa": "Publicar en Kafka dentro de la transacción de BD y asumir que es atómico. Si el commit falla, el mensaje ya salió. La solución es el Transactional Outbox, otro adaptador de `PublicadorDeEventos`.",
+      "fuente": "docs/day-07/05-aplicacion-en-arquitecturas-modernas.md"
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d7-e01",
+      "tipo": "test",
+      "concepto": "d7-dos-ejes",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "Hexagonal y Clean discuten hacia dónde apuntan las dependencias. ¿Qué pregunta responde Vertical Slice Architecture?",
+      "opciones": [
+        { "texto": "Por dónde se corta el código: por capa técnica o por feature", "correcta": true, "porque": "Es otro eje: VSA agrupa todo lo que necesita una petición en vez de repartirlo por capas. Por eso se puede combinar con hexagonal." },
+        { "texto": "Cuántos procesos tiene el sistema y cómo se comunican entre sí", "porque": "Eso es arquitectura de sistema (microservicios, eventos, serverless), no de aplicación." },
+        { "texto": "Qué framework se usa en cada capa y cómo se sustituye por otro", "porque": "VSA no va de sustituir frameworks: al contrario, asume un acoplamiento alto a Spring en cada feature." },
+        { "texto": "Cuántos círculos concéntricos debe tener el núcleo de negocio", "porque": "Los círculos son el vocabulario de Clean; VSA no prescribe anillos ni capas internas." }
+      ],
+      "explicacion": "Son dos ejes: uno decide la dirección de las dependencias (invertidas o directas) y el otro el corte (por capa o por feature). Por eso hexagonal/Clean y VSA no son excluyentes; el cruce «invertidas + por feature» es el híbrido de slices con núcleo hexagonal."
+    },
+    {
+      "id": "d7-e02",
+      "tipo": "huecos",
+      "concepto": "d7-dos-ejes",
+      "dificultad": 2,
+      "enunciado": "Coloca cada arquitectura en su casilla según los dos ejes: dirección de las dependencias y forma de cortar el código.",
+      "codigo": "                           POR CAPA      POR FEATURE\nDependencias INVERTIDAS     {{1}}          {{2}}\nDependencias DIRECTAS       {{3}}          {{4}}",
+      "huecos": {
+        "1": {
+          "correcta": "Hexagonal / Clean",
+          "distractores": [
+            "VSA extremo",
+            "Capas clásicas con JPA"
+          ],
+          "porque": "Invierten las dependencias hacia el dominio y empaquetan por capa: `domain`, `application`, `infrastructure`."
+        },
+        "2": {
+          "correcta": "Slices con núcleo hexagonal",
+          "distractores": [
+            "VSA extremo",
+            "Hexagonal / Clean",
+            "Capas clásicas con JPA"
+          ],
+          "porque": "El híbrido: se corta por feature, pero el dominio y los puertos siguen protegidos."
+        },
+        "3": {
+          "correcta": "Capas clásicas con JPA",
+          "distractores": [
+            "Hexagonal / Clean",
+            "Slices con núcleo hexagonal"
+          ],
+          "porque": "Controller → Service → Repository JPA: corte por capa, y el servicio depende directamente de la persistencia."
+        },
+        "4": {
+          "correcta": "VSA extremo",
+          "distractores": [
+            "Slices con núcleo hexagonal",
+            "Capas clásicas con JPA",
+            "Hexagonal / Clean"
+          ],
+          "porque": "`JdbcClient` dentro del handler: corte por feature y dependencia directa de la infraestructura."
+        }
+      },
+      "explicacion": "La dirección de las dependencias y el corte del código son decisiones independientes. Hexagonal y Clean invierten y cortan por capa; VSA extremo no invierte y corta por feature; las capas clásicas ni invierten ni cortan por feature; el híbrido hace las dos cosas."
+    },
+    {
+      "id": "d7-e03",
+      "tipo": "vf",
+      "concepto": "d7-dos-ejes",
+      "dificultad": 1,
+      "afirmacion": "Elegir Vertical Slice obliga a renunciar a la inversión de dependencias: es una alternativa excluyente a la arquitectura hexagonal.",
+      "respuesta": false,
+      "explicacion": "VSA decide por dónde se corta el código; hexagonal, hacia dónde apuntan las dependencias. Al ser ejes distintos se combinan: lo que más se ve en producción es un hexágono por bounded context organizado por feature por dentro."
+    },
+    {
+      "id": "d7-e04",
+      "tema": "regla-de-dependencia",
+      "tipo": "test",
+      "concepto": "d7-clean-regla-circulos",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Qué exige la regla de dependencia de Clean Architecture?",
+      "opciones": [
+        { "texto": "Que nada de un círculo interior nombre algo de un círculo exterior", "correcta": true, "porque": "Ni clases, ni funciones, ni nombres: si `ResponseEntity` o `@Entity` aparecen en los casos de uso, la regla está rota." },
+        { "texto": "Que el flujo de control vaya de fuera hacia dentro y nunca vuelva a salir", "porque": "El control sí sale (Controller → Interactor → Presenter). Lo que nunca apunta hacia fuera son las dependencias de código." },
+        { "texto": "Que haya exactamente cuatro círculos, cada uno en su propio módulo Maven", "porque": "Los cuatro círculos son el caso típico, no una ley: el propio Martin admite más, y los límites pueden hacerse con paquetes y ArchUnit." },
+        { "texto": "Que cada círculo solo pueda usar el círculo inmediatamente interior", "porque": "La regla habla de dirección (hacia dentro), no de saltos: `PedidoGatewayJpa`, un adaptador, usa `Pedido`, que es una entidad." }
+      ],
+      "explicacion": "Las dependencias de código fuente solo apuntan hacia dentro. El flujo de control puede entrar y salir, y el número de círculos es orientativo; lo único innegociable es que el negocio no conozca nada de lo que lo rodea."
+    },
+    {
+      "id": "d7-e05",
+      "tipo": "clasificar",
+      "concepto": "d7-clean-regla-circulos",
+      "dificultad": 1,
+      "enunciado": "`ConfirmarPedido` en Clean Architecture: ¿en qué círculo vive cada pieza?",
+      "categorias": [
+        { "id": "ent", "nombre": "Entities" },
+        { "id": "uc", "nombre": "Use Cases" },
+        { "id": "ia", "nombre": "Interface Adapters" },
+        { "id": "fw", "nombre": "Frameworks & Drivers" }
+      ],
+      "items": [
+        { "texto": "`Pedido` con su método `confirmar()`", "categoria": "ent", "porque": "Reglas de negocio de empresa: las más estables." },
+        { "texto": "`Dinero`", "categoria": "ent", "porque": "Un value object del modelo forma parte del círculo de entidades." },
+        { "texto": "`ConfirmarPedidoInteractor`", "categoria": "uc", "porque": "Implementa el caso de uso: orquesta entidades y gateways." },
+        { "texto": "`ConfirmarPedidoOutputBoundary`", "categoria": "uc", "porque": "La interfaz la define quien la necesita: el caso de uso." },
+        { "texto": "La interfaz `PedidoGateway`", "categoria": "uc", "porque": "El contrato de acceso a datos se define junto a los casos de uso." },
+        { "texto": "`ConfirmarPedidoPresenter`", "categoria": "ia", "porque": "Convierte el Response Model en un View Model para HTTP." },
+        { "texto": "`PedidoGatewayJpa`, la clase que traduce `Pedido` a `PedidoJpaEntity`", "categoria": "ia", "porque": "Es código propio que convierte datos entre el caso de uso y el exterior: un adaptador. El framework que usa, Hibernate, sí es del círculo de fuera." },
+        { "texto": "`ConfirmarPedidoController`", "categoria": "ia", "porque": "Traduce HTTP a un Request Model y llama al Input Boundary." },
+        { "texto": "`CasosDeUsoConfig` (los `@Bean` y la transacción)", "categoria": "fw", "porque": "Cableado y transacción son detalles del círculo exterior." },
+        { "texto": "Hibernate y PostgreSQL", "categoria": "fw", "porque": "Los detalles: tecnología de terceros que nadie del interior debe nombrar." }
+      ],
+      "explicacion": "Entities y Use Cases son Java puro. Las interfaces (boundaries y gateways) viven con el caso de uso que las necesita; quienes las implementan (presenter, gateway JPA) son código propio que traduce y viven en los adaptadores. El framework en sí, la base de datos y el cableado son el círculo exterior."
+    },
+    {
+      "id": "d7-e06",
+      "tipo": "cazar",
+      "concepto": "d7-clean-regla-circulos",
+      "dificultad": 2,
+      "enunciado": "Este Interactor vive en el círculo de casos de uso (el fragmento está simplificado y no trata los errores). Marca las líneas en las que nombra algo de un círculo exterior.",
+      "contexto": "usecases/confirmarpedido/ConfirmarPedidoInteractor.java (Clean Architecture)",
+      "codigo": "package com.curso.pedidos.usecases.confirmarpedido;\n\npublic final class ConfirmarPedidoInteractor\n        implements ConfirmarPedidoInputBoundary {\n\n    private final PedidoGateway pedidos;\n    private final EventosGateway eventos;\n    private final Clock clock;\n    private final PedidoJpaRepository jpa;\n\n    // constructor omitido\n\n    @Override\n    public void confirmar(ConfirmarPedidoRequest request,\n                          ConfirmarPedidoOutputBoundary presenter) {\n        var id = new PedidoId(request.pedidoId());\n        Pedido pedido = pedidos.buscarPorId(id).orElseThrow();\n        pedido.confirmar();\n        pedidos.guardar(pedido);\n        eventos.publicar(new PedidoConfirmado(id, clock.instant()));\n        presenter.presentarConfirmado(ResponseEntity.ok(pedido));\n    }\n}",
+      "culpables": [
+        { "linea":9,"porque": "`PedidoJpaRepository` es un detalle de persistencia (Spring Data) metido en el círculo de casos de uso. El acceso a datos ya lo cubre la interfaz `PedidoGateway`." },
+        { "linea":21,"porque": "`ResponseEntity` es un nombre de Spring MVC. El caso de uso entrega su Response Model y es el Presenter quien decide el HTTP." }
+      ],
+      "explicacion": "Un círculo interior no puede ni nombrar algo de uno exterior. `PedidoGateway`, `EventosGateway`, los boundaries y `Clock` son tipos del propio círculo o del JDK; `PedidoJpaRepository` y `ResponseEntity` son tecnología y pertenecen a los círculos de fuera."
+    },
+    {
+      "id": "d7-e07",
+      "tipo": "dependencia",
+      "concepto": "d7-clean-regla-circulos",
+      "dificultad": 1,
+      "origen": {
+        "zona": "servicio",
+        "nombre": "ConfirmarPedidoInteractor"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoGatewayJpa"
+      },
+      "permitida": false,
+      "explicacion": "El Interactor está en el círculo de casos de uso y `PedidoGatewayJpa` en el de adaptadores: sería una dependencia hacia fuera. Se inyecta la interfaz `PedidoGateway`, que define el propio círculo de casos de uso, y la configuración decide qué implementación llega."
+    },
+    {
+      "id": "d7-e08",
+      "tipo": "ordenar",
+      "concepto": "d7-boundaries-presenter",
+      "dificultad": 2,
+      "enunciado": "Ordena el recorrido de `POST /pedidos/{id}/confirmacion` en la versión Clean con Presenter.",
+      "pasos": [
+        "El Controller crea un `ConfirmarPedidoRequest` y un presenter para esta petición",
+        "El Controller llama a `confirmar(request, presenter)` del Input Boundary",
+        "El Interactor carga el pedido a través de `PedidoGateway`",
+        "`pedido.confirmar()` comprueba las reglas dentro de la entidad",
+        "El Interactor guarda el pedido y publica `PedidoConfirmado`",
+        "El Interactor entrega un `ConfirmarPedidoResponse` al Output Boundary",
+        "El Presenter lo convierte en un View Model con el código HTTP y el cuerpo",
+        "El Controller lee el View Model y construye la respuesta HTTP"
+      ],
+      "explicacion": "El control entra por el Controller, llega al Interactor y vuelve a salir por el Presenter, pero ninguna dependencia apunta hacia fuera: el Interactor solo conoce interfaces de su propio círculo (el gateway y el Output Boundary)."
+    },
+    {
+      "id": "d7-e09",
+      "tipo": "huecos",
+      "concepto": "d7-boundaries-presenter",
+      "dificultad": 2,
+      "enunciado": "Completa quién define y quién implementa cada boundary de `ConfirmarPedido` en Clean Architecture.",
+      "codigo": "package com.curso.pedidos.{{1}};\n\npublic interface ConfirmarPedidoOutputBoundary {\n    void presentarConfirmado(ConfirmarPedidoResponse response);\n    void presentarNoEncontrado(UUID pedidoId);\n    void presentarRechazado(UUID pedidoId, String motivo);\n}\n\n// En adapters.web.confirmarpedido\npublic final class ConfirmarPedidoPresenter\n        implements {{2}} {\n}\n\n// En usecases.confirmarpedido\npublic final class ConfirmarPedidoInteractor\n        implements {{3}} {\n}",
+      "huecos": {
+        "1": {
+          "correcta": "usecases.confirmarpedido",
+          "distractores": [
+            "adapters.web.confirmarpedido",
+            "entities",
+            "frameworks.config"
+          ],
+          "porque": "La interfaz es de quien la necesita: el Interactor la usa para sacar su resultado, así que vive en su círculo."
+        },
+        "2": {
+          "correcta": "ConfirmarPedidoOutputBoundary",
+          "distractores": [
+            "ConfirmarPedidoInputBoundary",
+            "PedidoGateway"
+          ],
+          "porque": "El Presenter implementa el Output Boundary: recibe el Response Model y lo traduce a HTTP."
+        },
+        "3": {
+          "correcta": "ConfirmarPedidoInputBoundary",
+          "distractores": [
+            "ConfirmarPedidoOutputBoundary",
+            "PedidoGateway",
+            "ConfirmarPedidoController"
+          ],
+          "porque": "El Interactor implementa el contrato que ve el Controller."
+        }
+      },
+      "explicacion": "Las dos interfaces las define el círculo de casos de uso. El Input Boundary lo implementa el Interactor y lo llama el Controller; el Output Boundary lo llama el Interactor y lo implementa el Presenter. Así el resultado sale sin que el caso de uso conozca a nadie de fuera."
+    },
+    {
+      "id": "d7-e10",
+      "tipo": "test",
+      "concepto": "d7-boundaries-presenter",
+      "dificultad": 2,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "En Clean Architecture, el Interactor tiene que entregar el resultado al Presenter, que vive en un círculo más externo. ¿Cómo lo hace sin romper la regla de dependencia?",
+      "opciones": [
+        { "texto": "Llama a una interfaz que define su propio círculo y que el Presenter implementa", "correcta": true, "porque": "Es inversión de dependencias: el Output Boundary es del caso de uso, que es quien lo necesita. La flecha de código va del Presenter hacia dentro." },
+        { "texto": "Devuelve un `ResponseEntity` genérico que el Presenter rellena después con los datos", "porque": "`ResponseEntity` es un nombre de Spring MVC: con solo aparecer en el caso de uso, la regla ya está rota." },
+        { "texto": "Importa el Presenter, pero solo usa sus métodos públicos y nunca sus campos internos", "porque": "Importar una clase de un círculo exterior ya es depender de ella, se use lo que se use." },
+        { "texto": "Publica un evento de Spring que el Presenter escucha desde la capa de adaptadores", "porque": "Metería Spring en el círculo de casos de uso; el material resuelve la salida con una interfaz propia, no con el framework." }
+      ],
+      "explicacion": "La interfaz es de quien la necesita, no de quien la implementa. El Output Boundary es, en el fondo, un puerto de salida que apunta hacia la UI: el mismo truco que `PedidoRepository`, aplicado a la presentación."
+    },
+    {
+      "id": "d7-e11",
+      "tipo": "test",
+      "concepto": "d7-boundaries-presenter",
+      "dificultad": 3,
+      "pregunta": "Un equipo anota `ConfirmarPedidoPresenter` con `@Component` y guarda el resultado en un campo `viewModel` que luego lee el controller. Los tests unitarios pasan. ¿Cuál es el problema?",
+      "opciones": [
+        { "texto": "Es un singleton con estado: dos peticiones concurrentes se pisan el resultado", "correcta": true, "porque": "Hay una sola instancia para todas las peticiones. Es un bug de concurrencia que los tests unitarios, de un solo hilo, no ven." },
+        { "texto": "El Presenter importa Spring, y eso rompe la regla de dependencia de Clean", "porque": "El Presenter vive en Interface Adapters, donde Spring está permitido. El problema no es de dependencias, sino de estado compartido." },
+        { "texto": "El Interactor ya no se puede probar sin levantar antes el contexto de Spring", "porque": "El Interactor sigue recibiendo una interfaz; en el test se le pasa un presenter espía escrito a mano." },
+        { "texto": "Spring no sabe inyectar un bean que implementa una interfaz del caso de uso", "porque": "Spring inyecta por tipo sin problema; así llegan también los gateways al Interactor." }
+      ],
+      "explicacion": "Por eso el ejemplo crea un presenter por petición y lo pasa como parámetro: `confirmar(request, presenter)`. Las alternativas son un bean de ámbito petición (magia de proxies) o devolver el Response Model, que es lo habitual en Spring y, en la práctica, hexagonal."
+    },
+    {
+      "id": "d7-e12",
+      "tipo": "dependencia",
+      "concepto": "d7-boundaries-presenter",
+      "dificultad": 3,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "ConfirmarPedidoPresenter"
+      },
+      "relacion": "implementa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "ConfirmarPedidoOutputBoundary"
+      },
+      "permitida": true,
+      "explicacion": "Caso trampa: el Presenter es parte del adaptador web, pero la interfaz que implementa es de salida, porque la define el caso de uso para sacar su resultado. La dependencia va de fuera hacia dentro, así que es legal. En hexagonal sería una interfaz en `application.port.out` implementada en `adapter.in.web`."
+    },
+    {
+      "id": "d7-e13",
+      "tipo": "test",
+      "concepto": "d7-familia-dip",
+      "dificultad": 1,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "¿Qué comparten de verdad la arquitectura hexagonal, Clean Architecture y Onion?",
+      "opciones": [
+        { "texto": "Aplican la inversión de dependencias: el negocio no depende de la tecnología", "correcta": true, "porque": "Las tres son DIP a escala de arquitectura: puerto de salida, gateway o interfaz de repositorio en el núcleo, implementados fuera." },
+        { "texto": "Prescriben las mismas capas internas: entidades, casos de uso y adaptadores", "porque": "Hexagonal no dice nada del interior; Clean y Onion sí proponen capas, y no son las mismas." },
+        { "texto": "Modelan la salida hacia la interfaz de usuario con un Presenter y un View Model", "porque": "El Presenter es propio de Clean. Hexagonal y Onion no tienen ese concepto." },
+        { "texto": "Organizan el código por feature para que cada petición quede en un solo paquete", "porque": "Eso es Vertical Slice, que responde a otra pregunta: por dónde se corta el código." }
+      ],
+      "explicacion": "Sin inversión de dependencias no hay ninguna de las tres. Las diferencias (simetría, número de capas, Presenter, vocabulario) son de énfasis, no de filosofía: si entiendes una, entiendes tres cuartas partes de las demás."
+    },
+    {
+      "id": "d7-e14",
+      "tipo": "vf",
+      "concepto": "d7-familia-dip",
+      "dificultad": 1,
+      "afirmacion": "En Clean Architecture, la interfaz `PedidoGateway` la define el círculo de casos de uso y la implementa un adaptador (`PedidoGatewayJpa`), igual que ocurre con un puerto de salida y su adaptador en hexagonal.",
+      "respuesta": true,
+      "explicacion": "`PedidoGatewayJpa` es el `PedidoPersistenceAdapter` del curso con otro nombre: implementa la interfaz del núcleo y traduce `Pedido` a `PedidoJpaEntity`. Gateway y puerto de salida son la misma inversión de dependencias con vocabularios distintos."
+    },
+    {
+      "id": "d7-e15",
+      "tipo": "dependencia",
+      "concepto": "d7-familia-dip",
+      "dificultad": 1,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoGatewayJpa"
+      },
+      "relacion": "implementa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "PedidoGateway"
+      },
+      "permitida": true,
+      "explicacion": "Es la inversión de dependencias que comparten hexagonal, Clean y Onion: el contrato lo define el núcleo y la tecnología lo implementa desde fuera. La flecha de código apunta hacia dentro, aunque en ejecución sea el caso de uso quien llama al adaptador."
+    },
+    {
+      "id": "d7-e16",
+      "tipo": "emparejar",
+      "concepto": "d7-diferencias-reales",
+      "dificultad": 1,
+      "enunciado": "Une cada pieza del hexágono del curso con su equivalente en el vocabulario de Clean Architecture.",
+      "pares": [
+        { "izq": "`ConfirmarPedidoUseCase`", "der": "Input Boundary" },
+        { "izq": "`ConfirmarPedidoService`", "der": "Interactor" },
+        { "izq": "`ConfirmarPedidoCommand`", "der": "Request Model" },
+        { "izq": "`PedidoRepository`", "der": "Gateway" },
+        { "izq": "Paquete `domain`", "der": "Entities" },
+        { "izq": "`BeanConfiguration`", "der": "Frameworks & Drivers" }
+      ],
+      "explicacion": "Mismas piezas, distintos nombres. El contrato del caso de uso es puerto de entrada o Input Boundary; quien lo implementa, servicio de aplicación o Interactor; el contrato de acceso a datos, puerto de salida o Gateway. Lo que no tiene equivalente en hexagonal es la salida hacia la UI: Output Boundary + Presenter."
+    },
+    {
+      "id": "d7-e17",
+      "tipo": "test",
+      "concepto": "d7-diferencias-reales",
+      "dificultad": 2,
+      "pregunta": "En un proyecto Spring REST, ¿a qué se reduce casi siempre la discusión «hexagonal o Clean»?",
+      "opciones": [
+        { "texto": "A decidir si quieres un Presenter o prefieres retorno y excepciones", "correcta": true, "porque": "Dominio y orquestación son idénticos. Lo que cambia es cómo sale el resultado: retorno y excepciones, o Output Boundary + Presenter + View Model." },
+        { "texto": "A decidir si las entidades del dominio pueden llevar anotaciones de JPA", "porque": "En ninguna de las dos: el núcleo no conoce la persistencia." },
+        { "texto": "A decidir si los casos de uso se prueban levantando Spring o sin él", "porque": "En las dos se prueban sin Spring: ni el servicio ni el Interactor importan el framework." },
+        { "texto": "A decidir si el acceso a datos va detrás de una interfaz del núcleo", "porque": "En las dos va detrás de una interfaz propia: puerto de salida o gateway." }
+      ],
+      "explicacion": "El 90 % del código es el mismo. Clean necesitó 8 ficheros nuevos y hexagonal 4: la diferencia es exactamente el Output Boundary, el Presenter, el View Model y tener un controller por caso de uso."
+    },
+    {
+      "id": "d7-e18",
+      "tipo": "clasificar",
+      "concepto": "d7-diferencias-reales",
+      "dificultad": 3,
+      "enunciado": "Tal como las describe el material, ¿de qué estilo es propia cada característica: de hexagonal, de Clean o de las dos?",
+      "categorias": [
+        { "id": "hex", "nombre": "Hexagonal" },
+        { "id": "clean", "nombre": "Clean" },
+        { "id": "ambas", "nombre": "Las dos" }
+      ],
+      "items": [
+        { "texto": "Distingue un lado que dirige (driving) y otro dirigido (driven)", "categoria": "hex", "porque": "Clean dibuja anillos por nivel de abstracción y no distingue esos dos lados." },
+        { "texto": "No dice nada sobre cómo organizar el interior", "categoria": "hex", "porque": "Dividirlo en `domain` + `application` es una decisión añadida." },
+        { "texto": "Habla de actores que dirigen la aplicación, y un test automatizado es uno más, como una UI", "categoria": "hex", "porque": "Es la intención de Cockburn: usuarios, programas, tests o scripts batch por igual. Clean deja los tests fuera de los círculos, sin ese papel." },
+        { "texto": "Propone capas internas: Entities y Use Cases", "categoria": "clean", "porque": "Reglas de empresa y reglas de aplicación, en círculos distintos." },
+        { "texto": "El caso de uso «presenta» su resultado a través de un Output Boundary", "categoria": "clean", "porque": "En hexagonal el puerto de entrada devuelve un valor o lanza una excepción." },
+        { "texto": "Ordena sus anillos por nivel de abstracción: cuanto más dentro, más estable", "categoria": "clean", "porque": "Hexagonal solo distingue dentro y fuera; los anillos concéntricos por nivel de política son el dibujo de Clean." },
+        { "texto": "El framework y la base de datos son detalles que quedan fuera", "categoria": "ambas", "porque": "Adaptadores en una, círculo exterior en la otra." },
+        { "texto": "El acceso a datos se invierte con una interfaz definida en el núcleo", "categoria": "ambas", "porque": "Puerto de salida o gateway: es la misma inversión de dependencias." }
+      ],
+      "explicacion": "Lo común es lo importante: la regla de dependencia y la inversión en la salida. Lo propio de hexagonal es la simetría driving/driven (con los tests como un actor más) y no prescribir el interior; lo propio de Clean, los anillos por nivel de abstracción, las capas internas y el Presenter."
+    },
+    {
+      "id": "d7-e19",
+      "tipo": "huecos",
+      "concepto": "d7-diferencias-reales",
+      "dificultad": 3,
+      "enunciado": "Quieres un presenter en la versión hexagonal: una interfaz `ConfirmacionPresenter` con `presentarConfirmado`, `presentarNoEncontrado` y `presentarRechazado`. Completa dónde va cada pieza.",
+      "codigo": "// La interfaz\npackage com.curso.pedidos.{{1}};\n\npublic interface ConfirmacionPresenter { ... }\n\n// La implementación, que traduce cada desenlace a HTTP\npackage com.curso.pedidos.{{2}};\n\nclass ConfirmacionHttpPresenter implements ConfirmacionPresenter { ... }\n\n// ConfirmarPedidoService lo recibe como: {{3}}",
+      "huecos": {
+        "1": {
+          "correcta": "application.port.out",
+          "distractores": [
+            "application.port.in",
+            "infrastructure.adapter.in.web",
+            "domain.service"
+          ],
+          "porque": "Es un puerto de salida: lo define la aplicación para sacar su resultado, igual que `PedidoRepository`."
+        },
+        "2": {
+          "correcta": "infrastructure.adapter.in.web",
+          "distractores": [
+            "infrastructure.adapter.out.persistence",
+            "application.service",
+            "application.port.out"
+          ],
+          "porque": "Es parte del adaptador web aunque implemente un puerto de salida: un mismo adaptador puede participar en varios puertos."
+        },
+        "3": {
+          "correcta": "la interfaz ConfirmacionPresenter",
+          "distractores": [
+            "la clase ConfirmacionHttpPresenter",
+            "un ResponseEntity que va rellenando"
+          ],
+          "porque": "El servicio solo conoce la abstracción; la implementación HTTP queda fuera."
+        }
+      },
+      "explicacion": "Sigue siendo hexagonal: la diferencia con Clean no es de principio, sino de qué puertos decides modelar. El presenter es un puerto de salida más, implementado desde el adaptador web. Y reaparece el mismo problema: tiene que haber un presenter por petición."
+    },
+    {
+      "id": "d7-e20",
+      "tipo": "vf",
+      "concepto": "d7-diferencias-reales",
+      "dificultad": 2,
+      "enClase": true,
+      "afirmacion": "En hexagonal, tanto en el lado de entrada como en el de salida es el adaptador quien implementa el puerto.",
+      "respuesta": false,
+      "explicacion": "La dependencia va del adaptador al puerto en los dos lados, pero el papel cambia. En la entrada, la aplicación implementa el puerto (`ConfirmarPedidoService implements ConfirmarPedidoUseCase`) y el adaptador lo llama. En la salida, la aplicación define el puerto y el adaptador lo implementa. La simetría de hexagonal es conceptual, no de implementación."
+    },
+    {
+      "id": "d7-e21",
+      "tipo": "test",
+      "concepto": "d7-vertical-slice",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "¿Cuál es la regla de oro de Vertical Slice Architecture?",
+      "opciones": [
+        { "texto": "Minimizar el acoplamiento entre slices y maximizarlo dentro de cada slice", "correcta": true, "porque": "Lo que cambia junto vive junto, y una feature nueva no obliga a tocar las demás." },
+        { "texto": "Que las dependencias de código apunten siempre hacia el dominio compartido", "porque": "Esa es la regla de hexagonal y Clean. En VSA extremo ni siquiera hay dominio compartido al principio." },
+        { "texto": "Que cada slice exponga un puerto de entrada y otro de salida hacia las demás", "porque": "Las slices no se llaman entre sí: si una inyecta el handler de otra, la regla número uno está rota." },
+        { "texto": "Que la lógica repetida se extraiga a una capa común antes de la segunda slice", "porque": "Es la trampa inversa: extraer a la primera reconstruye la capa horizontal que se quería evitar." }
+      ],
+      "explicacion": "VSA organiza por feature: cada petición es una rebanada que va de la entrada a la base de datos y decide por sí misma cómo resolverse. Añadir una feature es añadir código, no modificar código compartido."
+    },
+    {
+      "id": "d7-e22",
+      "tipo": "cazar",
+      "concepto": "d7-vertical-slice",
+      "dificultad": 2,
+      "enunciado": "Proyecto en Vertical Slice extremo. Marca todas las líneas que rompen la regla número uno del estilo.",
+      "contexto": "features/cancelarpedido/CancelarPedido.java (Vertical Slice extremo)",
+      "codigo": "package com.curso.pedidos.features.cancelarpedido;\n\npublic final class CancelarPedido {\n\n    @Component\n    public static class Handler {\n\n        private final JdbcClient jdbc;\n        private final ApplicationEventPublisher eventos;\n        private final Clock clock;\n        private final ConsultarPedido.Handler consulta;\n\n        // constructor omitido\n\n        @Transactional\n        public Response handle(Command command) {\n            UUID id = command.pedidoId();\n            var query = new ConsultarPedido.Query(id);\n            String estado = consulta.handle(query).estado();\n            if (!CANCELABLES.contains(estado)) {\n                throw new Rechazado(\"No cancelable: \" + estado);\n            }\n            jdbc.sql(\"UPDATE pedidos SET estado = 'CANCELADO' WHERE id = :id\")\n                .param(\"id\", id)\n                .update();\n            eventos.publishEvent(new PedidoCancelado(id, clock.instant()));\n            return new Response(id, \"CANCELADO\");\n        }\n    }\n}",
+      "culpables": [
+        { "linea":11,"porque": "Una slice inyecta el handler de otra: `CancelarPedido` queda acoplada a `ConsultarPedido`, y un cambio en la consulta puede romper la cancelación." },
+        { "linea":18,"porque": "Construye la `Query` de otra slice: esta feature ya depende del contrato de `ConsultarPedido`." },
+        { "linea":19,"porque": "Aquí se ejecuta la otra slice. Si lo que hace falta es el estado, esta slice lo lee con su propio SQL; si es una regla compartida, se extrae a `shared/domain`." }
+      ],
+      "explicacion": "En VSA extremo, `@Component`, `@Transactional`, `JdbcClient` y las reglas dentro del handler no son defectos: el acoplamiento a Spring y a SQL es total y asumido. Lo que el estilo prohíbe es que las slices se conozcan entre sí: inyectar el handler de otra, construir su `Query` o ejecutarla."
+    },
+    {
+      "id": "d7-e23",
+      "tipo": "multi",
+      "concepto": "d7-vertical-slice",
+      "dificultad": 3,
+      "pregunta": "Vienes de hexagonal y revisas `ConfirmarPedido.Handler` en un proyecto Vertical Slice extremo. ¿Cuáles de estas cosas son normales en ese estilo y NO hay que señalar como defecto?",
+      "opciones": [
+        { "texto": "El handler está anotado con `@Component` y `@Transactional`", "correcta": true, "porque": "En VSA extremo el acoplamiento a Spring es total y asumido: se paga independencia tecnológica a cambio de localidad." },
+        { "texto": "El handler ejecuta SQL directamente con `JdbcClient`, sin repositorio", "correcta": true, "porque": "Cada slice resuelve su acceso a datos; no hay puerto ni adaptador de por medio." },
+        { "texto": "Las reglas de la feature son `if` dentro del handler y, de momento, no se repiten en otras slices", "correcta": true, "porque": "Para una feature aislada es razonable. Se extraen al dominio cuando empiezan a repetirse en otras slices." },
+        { "texto": "El `Endpoint` traduce sus errores con `@ExceptionHandler` locales, en el formato acordado por el equipo, sin un advice global", "correcta": true, "porque": "Cada feature decide su traducción de errores. El defecto sería que cada slice usara un formato distinto, y aquí hay una convención de equipo." },
+        { "texto": "El handler inyecta `ConsultarPedido.Handler` para reutilizar su consulta", "porque": "Slices que se llaman entre sí: es justo el acoplamiento que el estilo prohíbe." },
+        { "texto": "El handler hereda de `shared/BaseHandler`, creado al escribir la segunda feature", "porque": "Extraer a la primera reconstruye la capa horizontal: `shared` acaba siendo la vieja capa de servicios." }
+      ],
+      "explicacion": "Lo que en hexagonal sería una violación (Spring, SQL y reglas en la misma clase) en VSA extremo es el diseño. Los defectos propios de VSA son otros: slices que se conocen entre sí, un `shared` que crece sin control y reglas duplicadas que nadie refactoriza."
+    },
+    {
+      "id": "d7-e24",
+      "tipo": "vf",
+      "concepto": "d7-vertical-slice",
+      "dificultad": 1,
+      "afirmacion": "En Vertical Slice, cada slice puede resolver su acceso a datos de forma distinta: una con SQL a mano y otra con el ORM.",
+      "respuesta": true,
+      "explicacion": "Cada rebanada decide por sí misma cómo resolver su petición. Esa libertad es la gracia de VSA y también su riesgo de inconsistencia (por ejemplo, formatos de error distintos en cada slice), que se resuelve con convenciones de equipo."
+    },
+    {
+      "id": "d7-e25",
+      "tipo": "test",
+      "concepto": "d7-refactor-dominio",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "En un proyecto Vertical Slice extremo, la comprobación del estado del pedido con `if` sobre un `String` aparece ya en `ConfirmarPedido`, `AnadirLinea` y `CancelarPedido`. ¿Qué pide el estilo en este punto?",
+      "opciones": [
+        { "texto": "Extraer el concepto a `shared/domain`, por ejemplo un enum `EstadoPedido`", "correcta": true, "porque": "Es el refactor hacia el dominio: se hace cuando la regla se repite, y deja un único sitio donde cambiar la máquina de estados." },
+        { "texto": "Crear un `shared/BaseHandler` genérico del que hereden todos los handlers", "porque": "Eso extrae infraestructura común, no el concepto de negocio, y reconstruye la capa horizontal que VSA evita." },
+        { "texto": "Que `AnadirLinea.Handler` y `CancelarPedido.Handler` llamen a `ConfirmarPedido.Handler`", "porque": "Las slices no deben conocerse: lo compartido se mueve a `shared/domain`, no a otra slice." },
+        { "texto": "Dejarlo como está: en VSA duplicar entre slices es el precio aceptado y no se toca", "porque": "No extraer nunca degenera en Transaction Script duplicado; VSA exige saber reconocer el olor y refactorizar." }
+      ],
+      "explicacion": "VSA no elimina el diseño: empieza simple dentro de la slice y refactoriza hacia el dominio cuando la lógica lo pide, no por anticipado. Con la máquina de estados en un enum, el día que negocio cambie una transición hay un solo sitio que tocar."
+    },
+    {
+      "id": "d7-e26",
+      "tipo": "ordenar",
+      "concepto": "d7-refactor-dominio",
+      "dificultad": 2,
+      "enunciado": "Ordena la evolución sana de las reglas de negocio en un proyecto Vertical Slice que va creciendo.",
+      "pasos": [
+        "Primera feature: su regla es un `if` dentro del handler",
+        "La misma comprobación de estado aparece ya en tres handlers",
+        "Se extrae un enum `EstadoPedido` con `puedePasarA()` a `shared/domain`",
+        "Con el enum ya extraído, aparecen más invariantes compartidas: descuentos, límite de líneas, stock",
+        "Las slices de escritura cargan un agregado `Pedido` y llaman a `pedido.confirmar()`",
+        "Se pone una interfaz de repositorio delante del agregado: un mini hexágono"
+      ],
+      "explicacion": "Se extrae cuando duele, no antes: primero el concepto que se repite, después un agregado cuando hay más invariantes compartidas, y solo al final una interfaz de repositorio. Paso a paso, VSA y hexagonal se acercan."
+    },
+    {
+      "id": "d7-e27",
+      "tipo": "clasificar",
+      "concepto": "d7-refactor-dominio",
+      "dificultad": 2,
+      "enunciado": "En un proyecto Vertical Slice, ¿qué delata cada situación?",
+      "categorias": [
+        { "id": "nunca", "nombre": "No extraer nunca" },
+        { "id": "pronto", "nombre": "Extraer a la primera" },
+        { "id": "sano", "nombre": "Refactor a tiempo" }
+      ],
+      "items": [
+        { "texto": "La misma regla `if estado == ...` está copiada en seis handlers", "categoria": "nunca", "porque": "Transaction Script duplicado: el antipatrón típico de VSA sin refactor." },
+        { "texto": "Cambiar una transición de estado obliga a buscar `if` en varios ficheros", "categoria": "nunca", "porque": "La máquina de estados está desperdigada y no tiene un hogar." },
+        { "texto": "Con dos features ya existe `shared/GenericRepository<T>`", "categoria": "pronto", "porque": "Abstracción anticipada: se reconstruye la capa horizontal." },
+        { "texto": "Todos los comandos heredan de `shared/AbstractCommand`", "categoria": "pronto", "porque": "Acopla todas las slices a una base común que nadie necesitaba." },
+        { "texto": "`EstadoPedido.puedePasarA()` nace cuando la regla ya se repetía en tres slices", "categoria": "sano", "porque": "Se extrae el concepto de negocio justo cuando la duplicación duele." },
+        { "texto": "Las escrituras usan el agregado `Pedido`; `ConsultarPedido` sigue con SQL a un DTO", "categoria": "sano", "porque": "Las lecturas no necesitan invariantes: no hay por qué pasarlas por el dominio." }
+      ],
+      "explicacion": "Las dos trampas son simétricas: no extraer nunca deja las reglas duplicadas, y extraer a la primera convierte `shared` en la vieja capa de servicios. El criterio es extraer conceptos de negocio cuando se repiten, y solo para quien los necesita."
+    },
+    {
+      "id": "d7-e28",
+      "tipo": "emparejar",
+      "concepto": "d7-tests-por-arquitectura",
+      "dificultad": 2,
+      "enunciado": "Une cada pieza con el test que mejor la cubre según el material.",
+      "pares": [
+        { "izq": "`ConfirmarPedidoService` (hexagonal)", "der": "Unitario sin Spring, con dobles de `PedidoRepository` y `PublicadorDeEventos`" },
+        { "izq": "`ConfirmarPedidoPresenter` (Clean)", "der": "Unitario: se le pasa un Response Model y se comprueba el código HTTP resultante" },
+        { "izq": "`PedidoController` (hexagonal)", "der": "Test solo de la capa web, con el puerto de entrada simulado" },
+        { "izq": "`PedidoPersistenceAdapter`", "der": "Integración solo de persistencia: guardar y recuperar contra un PostgreSQL real" },
+        { "izq": "`ConfirmarPedido.java` (VSA extremo)", "der": "Integración de punta a punta: de la petición HTTP al SQL real, con su evento" },
+        { "izq": "La regla «el dominio no importa Spring»", "der": "Test de arquitectura con ArchUnit" }
+      ],
+      "explicacion": "En hexagonal y Clean cada pieza se prueba por separado y lo más valioso (dominio y casos de uso) va en tests unitarios de milisegundos. En VSA extremo la unidad de test es la slice entera, porque reglas y SQL viven juntos."
+    },
+    {
+      "id": "d7-e29",
+      "tema": "probar-servicio-con-fakes",
+      "tipo": "test",
+      "concepto": "d7-tests-por-arquitectura",
+      "dificultad": 1,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "¿Qué hace posible probar `ConfirmarPedidoService` en milisegundos, sin Spring y sin base de datos?",
+      "opciones": [
+        { "texto": "Que solo depende de interfaces y el test le pasa dobles, como un repositorio en memoria", "correcta": true, "porque": "Es el fruto de DIP: el servicio recibe por constructor `PedidoRepository` y `PublicadorDeEventos`, y no sabe qué hay detrás." },
+        { "texto": "Que `@SpringBootTest` detecta el servicio y arranca únicamente los beans que utiliza", "porque": "Eso sigue levantando un contexto de Spring. El servicio es Java puro y en el test se crea con `new`." },
+        { "texto": "Que Testcontainers reutiliza el contenedor de PostgreSQL entre todas las clases de test", "porque": "Eso abarata los tests de integración, pero un test unitario del servicio no toca ninguna base de datos." },
+        { "texto": "Que el servicio crea internamente un adaptador de persistencia preparado para los tests", "porque": "Un `new` de infraestructura dentro del servicio es justo lo que impediría sustituirla en el test." }
+      ],
+      "explicacion": "Inyectar por constructor es la técnica; depender de una abstracción propia es el diseño que lo hace testeable. Si probar un caso de uso exige levantar Spring o una base de datos, el problema está en el diseño, no en el test."
+    },
+    {
+      "id": "d7-e30",
+      "tipo": "test",
+      "concepto": "d7-tests-por-arquitectura",
+      "dificultad": 2,
+      "pregunta": "En Vertical Slice extremo, el test principal de `ConfirmarPedido` es de integración (HTTP → SQL real) y no unitario. ¿Por qué?",
+      "opciones": [
+        { "texto": "La slice es sobre todo orquestación de SQL: con mocks solo probarías que llamas a mocks", "correcta": true, "porque": "Reglas y consultas están mezcladas en el handler; lo que tiene valor es comprobar el resultado contra la base de datos real." },
+        { "texto": "Las clases anidadas `static` no se pueden instanciar fuera del contexto de Spring", "porque": "Una clase anidada `static` es una clase independiente y se puede crear con `new`. El motivo no es técnico." },
+        { "texto": "VSA prohíbe los tests unitarios porque acoplan el test a la estructura interna del código", "porque": "No los prohíbe: vuelven en cuanto hay lógica extraída al dominio, como `EstadoPedido`." },
+        { "texto": "Las reglas ya están probadas en el agregado `Pedido`, así que solo falta la integración", "porque": "En VSA extremo no hay clase `Pedido`: las reglas viven en el handler." }
+      ],
+      "explicacion": "La pirámide se invierte: pocos unitarios y muchos tests de integración por slice. Son más lentos (segundos frente a milisegundos), pero cada uno cubre lo que ve el usuario. Los unitarios rápidos de reglas regresan cuando las reglas tienen un hogar en el dominio."
+    },
+    {
+      "id": "d7-e31",
+      "tipo": "multi",
+      "concepto": "d7-coste-se-mueve",
+      "dificultad": 2,
+      "pregunta": "Vertical Slice extremo. Negocio pide guardar un motivo obligatorio (máx. 200 caracteres) al cancelar un pedido y mostrarlo al consultar un pedido cancelado. ¿Qué ficheros de producción hay que tocar o crear?",
+      "opciones": [
+        { "texto": "Una migración nueva que añade la columna del motivo a `pedidos`", "correcta": true, "porque": "El esquema cambia: hace falta la columna, sea cual sea la arquitectura." },
+        { "texto": "`CancelarPedido.java`", "correcta": true, "porque": "Ahí están el `Command`, la validación, el `UPDATE` y el evento de esta feature." },
+        { "texto": "`ConsultarPedido.java`", "correcta": true, "porque": "Su `SELECT` y su `Response` deben incluir el motivo." },
+        { "texto": "`ConfirmarPedido.java`", "porque": "Confirmar no lee ni escribe el motivo: las slices son independientes." },
+        { "texto": "`AnadirLinea.java`", "porque": "Otra slice que no participa en el cambio." },
+        { "texto": "`shared/ClockConfig.java`", "porque": "Lo compartido es mínimo y no sabe nada de cancelaciones." }
+      ],
+      "explicacion": "Dos ficheros Java y una migración: cada cambio está donde esperas. La contrapartida es que la regla «motivo obligatorio, máx. 200» queda dentro de la slice; si mañana otro canal cancela pedidos, habrá que copiarla o refactorizar hacia el dominio."
+    },
+    {
+      "id": "d7-e32",
+      "tipo": "multi",
+      "concepto": "d7-coste-se-mueve",
+      "dificultad": 3,
+      "pregunta": "El mismo cambio en la versión hexagonal: motivo de cancelación obligatorio (máx. 200 caracteres) y devolverlo al consultar el pedido. ¿Cuáles de estos ficheros hay que modificar?",
+      "opciones": [
+        { "texto": "`Pedido` (su método `cancelar` recibe el motivo)", "correcta": true, "porque": "La regla vive en el agregado, quizá con un value object `MotivoCancelacion` que valide los 200 caracteres." },
+        { "texto": "`CancelarPedidoCommand` y `CancelarPedidoService`", "correcta": true, "porque": "El comando transporta el motivo y el servicio se lo pasa al dominio." },
+        { "texto": "`PedidoController` (con un DTO de petición nuevo)", "correcta": true, "porque": "El adaptador de entrada debe leer el motivo del cuerpo HTTP y traducirlo al comando." },
+        { "texto": "`PedidoJpaEntity` y su mapper de persistencia", "correcta": true, "porque": "Hay columnas nuevas que mapear entre el agregado y la tabla." },
+        { "texto": "La interfaz `PedidoRepository`", "porque": "Su contrato sigue siendo guardar y buscar un `Pedido`: el puerto habla de negocio, no de columnas." },
+        { "texto": "`ConfirmarPedidoService`", "porque": "Es otro caso de uso y no participa en el cambio." },
+        { "texto": "`BeanConfiguration`", "porque": "El servicio recibe las mismas dependencias: el cableado no cambia." }
+      ],
+      "explicacion": "De 8 a 10 ficheros frente a 2 en VSA. A cambio, la validación queda en el dominio y la reutiliza cualquier canal que cancele pedidos (Kafka, batch) sin copiarla. Y el puerto de salida no se toca, porque está escrito en lenguaje de negocio."
+    },
+    {
+      "id": "d7-e33",
+      "tipo": "test",
+      "concepto": "d7-coste-se-mueve",
+      "dificultad": 3,
+      "examen": true,
+      "pregunta": "Un compañero nuevo entra el lunes y tiene que entregar su primera feature. Según la comparativa del curso, ¿qué ocurre en cada arquitectura?",
+      "opciones": [
+        { "texto": "La entrega antes en VSA; en hexagonal es más difícil que rompa una regla que no conocía", "correcta": true, "porque": "En VSA abre un fichero y copia el patrón. En hexagonal las reglas están en el dominio y sus tests fallan si las rompe." },
+        { "texto": "La entrega antes en hexagonal, porque el patrón de puertos y adaptadores ya está montado", "porque": "Antes de tocar hay que entender la arquitectura y repartir la feature en varios ficheros: el arranque es más lento." },
+        { "texto": "En VSA no puede romper reglas ajenas, porque cada slice está aislada de todas las demás", "porque": "Justo al revés: las reglas compartidas están duplicadas en varias slices y nada le avisa si copia una mal." },
+        { "texto": "Tarda lo mismo en las dos, porque el número de líneas que hay que escribir es parecido", "porque": "Las líneas son parecidas, pero no dónde quedan ni cuánto hay que entender antes de escribirlas." }
+      ],
+      "explicacion": "Es la tensión central del día: VSA optimiza el arranque y la localidad; hexagonal protege las reglas compartidas. El coste no desaparece, se mueve: se paga por adelantado en estructura o después en duplicación."
+    },
+    {
+      "id": "d7-e34",
+      "tipo": "clasificar",
+      "concepto": "d7-matriz-decision",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Aplica la matriz de decisión: ¿qué arquitectura recomienda el material para cada sistema?",
+      "categorias": [
+        { "id": "hex", "nombre": "Hexagonal" },
+        { "id": "clean", "nombre": "Clean completo (con Presenter)" },
+        { "id": "vsa", "nombre": "Vertical Slice" },
+        { "id": "hib", "nombre": "Híbrido: hexágono por contexto + slices" }
+      ],
+      "items": [
+        { "texto": "Backoffice de catálogo: 40 pantallas de alta, baja y listado; 3 desarrolladores; 2 años de vida", "categoria": "vsa", "porque": "Mayoría CRUD y consultas, features independientes, equipo pequeño." },
+        { "texto": "Motor de tarificación: reglas que cambian por normativa; entra por REST, batch y Kafka; 10 años", "categoria": "hex", "porque": "Reglas ricas y tres canales para los mismos casos de uso: el escenario de libro." },
+        { "texto": "E-commerce monolítico con contextos Pedidos, Catálogo, Pagos y Envíos, que quizá se trocee", "categoria": "hib", "porque": "Varios bounded contexts: un hexágono por contexto, que se puede extraer entero." },
+        { "texto": "Core con reglas ricas donde cada caso de uso sale por REST, HTML y un informe PDF", "categoria": "clean", "porque": "Varias salidas para el mismo caso de uso: ahí el Presenter brilla." },
+        { "texto": "MVP para una campaña que durará tres meses", "categoria": "vsa", "porque": "Vida corta: no compensa pagar la estructura por adelantado." },
+        { "texto": "Microservicio de pagos con negocio rico y varias pasarelas externas", "categoria": "hex", "porque": "Negocio rico e integraciones que cambian." }
+      ],
+      "explicacion": "Las preguntas que deciden: ¿reglas ricas o CRUD?, ¿varios canales o infraestructura cambiante?, ¿meses o años?, ¿varios contextos? Hexagonal gana con negocio rico y varios adaptadores; VSA, con CRUD, consultas y vidas cortas; el Presenter de Clean solo compensa con varias salidas."
+    },
+    {
+      "id": "d7-e35",
+      "tema": "cuando-compensa-hexagonal",
+      "tipo": "test",
+      "concepto": "d7-matriz-decision",
+      "dificultad": 1,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "¿En cuál de estos casos montar un hexágono completo es sobreingeniería?",
+      "opciones": [
+        { "texto": "Un microservicio de dos endpoints CRUD con lógica trivial", "correcta": true, "porque": "Sin reglas que proteger ni adaptadores que vayan a cambiar, puertos y mappers son coste puro. VSA o capas simples bastan." },
+        { "texto": "Un motor de precios con reglas que cambian cada trimestre", "porque": "Reglas ricas y cambiantes: conviene aislarlas en el dominio y probarlas con tests unitarios rápidos." },
+        { "texto": "Un servicio de pedidos que recibe peticiones por REST, por Kafka y por batch", "porque": "Varios canales para los mismos casos de uso es el escenario de libro de hexagonal." },
+        { "texto": "Un servicio con negocio rico que integra varias pasarelas de pago externas", "porque": "Negocio rico e integraciones externas que cambian: el caso típico de hexagonal." }
+      ],
+      "explicacion": "Hexagonal no siempre es la respuesta. Compensa con lógica rica, vida larga y varios adaptadores; en un CRUD, un prototipo o un servicio trivial el coste de la estructura no se recupera. Y cada servicio puede tener una arquitectura distinta."
+    },
+    {
+      "id": "d7-e36",
+      "tipo": "test",
+      "concepto": "d7-matriz-decision",
+      "dificultad": 3,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "En el debate, un compañero argumenta: «En cinco años no hemos cambiado de base de datos ni una vez, así que la hexagonal no nos aporta nada». ¿Qué se le puede responder con más fundamento?",
+      "opciones": [
+        { "texto": "Que su valor no es solo cambiar de BD: es aislar las reglas de negocio y poder probarlas", "correcta": true, "porque": "Añadir features es más frecuente que cambiar de BD, sí; pero con dominio rico o varios adaptadores reales, hexagonal sigue compensando." },
+        { "texto": "Que tiene razón: lo único que aporta la hexagonal es poder sustituir la BD o el framework", "porque": "No es lo único: también aísla las reglas y permite probarlas. Su argumento favorece a VSA solo si el dominio es pobre y no hay varios adaptadores reales (pagos, mensajería, proveedores)." },
+        { "texto": "Que se equivoca: a medio plazo se cambia más veces de base de datos que de funcionalidades", "porque": "Es al revés, y el material lo admite: casi siempre hay muchas más features nuevas que cambios de base de datos." },
+        { "texto": "Que da igual: si la infraestructura no cambia, las tres arquitecturas acaban costando lo mismo", "porque": "No cuestan lo mismo: cada una paga en un sitio distinto, en estructura por adelantado o en duplicación después." }
+      ],
+      "explicacion": "La pregunta útil no es «¿cambiaremos de base de datos?», sino «¿nuestro dominio es rico?». Prueba: nombrar tres reglas de negocio reales que no sean «campo obligatorio». Si no salen, probablemente es CRUD: VSA o capas simples. Si salen diez, hexagonal con dominio rico."
+    },
+    {
+      "id": "d7-e37",
+      "tipo": "huecos",
+      "concepto": "d7-hibridos",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Slice de escritura en el híbrido «hexágono por contexto + slices dentro». Completa las piezas.",
+      "codigo": "package com.curso.pedidos.pedidos.confirmarpedido;\n\npublic final class ConfirmarPedido {\n\n    public record Command(PedidoId pedidoId) {\n    }\n\n    public interface UseCase {\n        Pedido ejecutar(Command command);\n    }\n\n    public static final class Service implements {{1}} {\n        private final {{2}} pedidos;\n        // constructor omitido\n\n        @Override\n        public Pedido ejecutar(Command cmd) {\n            var pedido = pedidos.buscarPorId(cmd.pedidoId()).orElseThrow();\n            {{3}};\n            pedidos.guardar(pedido);\n            return pedido;\n        }\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "UseCase",
+          "distractores": [
+            "Command",
+            "PedidoRepository"
+          ],
+          "porque": "El puerto de entrada de la slice vive en el mismo fichero que su implementación."
+        },
+        "2": {
+          "correcta": "PedidoRepository",
+          "distractores": [
+            "JdbcClient",
+            "PedidoJpaRepository",
+            "PedidoPersistenceAdapter"
+          ],
+          "porque": "Las escrituras pasan por el puerto de salida compartido del contexto; la slice sigue siendo Java puro."
+        },
+        "3": {
+          "correcta": "pedido.confirmar()",
+          "distractores": [
+            "pedido.setEstado(CONFIRMADO)",
+            "validarYConfirmar(pedido)"
+          ],
+          "porque": "La regla vive en el agregado: se le pide que se confirme, no se le cambia el estado desde fuera."
+        }
+      },
+      "explicacion": "El híbrido corta por feature (un fichero con Command + UseCase + Service, y su controller) pero conserva lo que protege al dominio: un agregado con sus invariantes y puertos de salida compartidos por el contexto. El `Service` se prueba sin Spring."
+    },
+    {
+      "id": "d7-e38",
+      "tipo": "clasificar",
+      "concepto": "d7-hibridos",
+      "dificultad": 1,
+      "enunciado": "Híbrido «slices con núcleo hexagonal» (CQRS ligero). ¿Por dónde pasa cada operación?",
+      "categorias": [
+        { "id": "nucleo", "nombre": "Por el núcleo: dominio + puertos" },
+        { "id": "directa", "nombre": "Slice directa: SQL a un DTO" }
+      ],
+      "items": [
+        { "texto": "Confirmar un pedido", "categoria": "nucleo" },
+        { "texto": "Cancelar un pedido", "categoria": "nucleo" },
+        { "texto": "Añadir una línea a un pedido", "categoria": "nucleo" },
+        { "texto": "Consultar un pedido por su id", "categoria": "directa" },
+        { "texto": "Listado de pedidos con filtros y paginación", "categoria": "directa" },
+        { "texto": "Informe de ventas entre dos fechas", "categoria": "directa" }
+      ],
+      "explicacion": "Las escrituras necesitan invariantes y pasan por el agregado y los puertos. Las lecturas no cambian estado: pueden ir directas a la base de datos (o a una vista) y devolver un DTO, sin dominio ni mappers. Es CQRS ligero, sin dos bases de datos."
+    },
+    {
+      "id": "d7-e39",
+      "tipo": "dependencia",
+      "concepto": "d7-hibridos",
+      "dificultad": 2,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "destino": {
+        "zona": "servicio",
+        "nombre": "ConfirmarPedido.Service"
+      },
+      "permitida": false,
+      "explicacion": "En el híbrido, el dominio del contexto lo comparten todas las slices, así que no puede conocer a ninguna. Es una de las dos reglas de ArchUnit del material: el dominio no depende de ninguna slice ni de Spring; la otra, que las slices no dependen unas de otras."
+    },
+    {
+      "id": "d7-e40",
+      "tipo": "emparejar",
+      "concepto": "d7-antipatrones",
+      "dificultad": 1,
+      "enunciado": "Une cada antipatrón con el síntoma que lo delata.",
+      "pares": [
+        { "izq": "Puertos para todo", "der": "`ClockPort` y `LoggerPort`: interfaces con una sola implementación que nunca cambiará" },
+        { "izq": "Mapper hell", "der": "Cinco conversiones encadenadas del mismo dato en un CRUD trivial" },
+        { "izq": "Hexágono anémico", "der": "El dominio solo tiene getters y setters; la lógica está en los servicios" },
+        { "izq": "Puerto de entrada gigante", "der": "`PedidoUseCase` con 15 métodos: el `PedidoService` de siempre con otro nombre" },
+        { "izq": "Transaction Script duplicado", "der": "La misma comprobación de estado copiada en seis handlers" },
+        { "izq": "Ceremonia en CRUD", "der": "Ocho ficheros para devolver una fila de una tabla" }
+      ],
+      "explicacion": "Puertos para todo, mapper hell, hexágono anémico y puerto de entrada gigante son de hexagonal; Transaction Script duplicado, de Vertical Slice; ceremonia en CRUD, de Clean. Una interfaz va donde hay un borde: algo externo, que varía o que quieres sustituir en un test. Y el dominio debe tener comportamiento; si no, el hexágono solo añade ficheros."
+    },
+    {
+      "id": "d7-e41",
+      "tipo": "cazar",
+      "concepto": "d7-antipatrones",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Servicio de aplicación de un hexágono con sus puertos bien puestos. Marca las líneas que lo convierten en un hexágono anémico.",
+      "contexto": "application/service/ConfirmarPedidoService.java (hexagonal)",
+      "codigo": "package com.curso.pedidos.application.service;\n\npublic class ConfirmarPedidoService implements ConfirmarPedidoUseCase {\n\n    private final PedidoRepository pedidos;\n    private final PublicadorDeEventos eventos;\n    private final Clock clock;\n\n    // constructor omitido\n\n    @Override\n    public Pedido ejecutar(ConfirmarPedidoCommand command) {\n        PedidoId id = command.pedidoId();\n        Pedido pedido = pedidos.buscarPorId(id)\n                .orElseThrow(() -> new PedidoNoEncontradoException(id));\n        if (pedido.lineas().isEmpty()) throw new PedidoException(\"Vacío\");\n        pedido.setEstado(EstadoPedido.CONFIRMADO);\n        pedidos.guardar(pedido);\n        eventos.publicar(new PedidoConfirmado(id, clock.instant()));\n        return pedido;\n    }\n}",
+      "culpables": [
+        { "linea":16,"porque": "Regla de negocio («no se confirma un pedido vacío») en el servicio. El caso de uso solo orquesta; la regla es del agregado." },
+        { "linea":17,"porque": "Un setter público deja cambiar el estado saltándose las invariantes. Debe ser `pedido.confirmar()`, que valida y cambia el estado dentro de la entidad." }
+      ],
+      "explicacion": "El caso de uso solo orquesta: buscar, llamar al dominio, guardar y publicar. Si las reglas están en el servicio y la entidad expone setters, las dependencias pueden apuntar bien y aun así no hay dominio que proteger: se paga la estructura sin el beneficio."
+    },
+    {
+      "id": "d7-e42",
+      "tipo": "cazar",
+      "concepto": "d7-antipatrones",
+      "dificultad": 1,
+      "enunciado": "Puerto de entrada de un hexágono. Marca todas las líneas que nombran un tipo de infraestructura dentro de `application`.",
+      "contexto": "application/port/in/BuscarPedidosQuery.java (hexagonal)",
+      "codigo": "package com.curso.pedidos.application.port.in;\n\nimport com.curso.pedidos.domain.model.ClienteId;\nimport com.curso.pedidos.domain.model.Pedido;\nimport org.springframework.data.domain.Page;\nimport org.springframework.data.domain.Pageable;\n\npublic interface BuscarPedidosQuery {\n\n    Page<Pedido> buscar(ClienteId clienteId, Pageable paginacion);\n}",
+      "culpables": [
+        { "linea":5,"porque": "`Page` es un tipo de Spring Data: `application` no importa el framework de persistencia." },
+        { "linea":6,"porque": "`Pageable` también es de Spring Data: mismo problema." },
+        { "linea":10,"porque": "La firma del puerto obliga a todos los que lo llaman o lo implementan a conocer Spring Data." }
+      ],
+      "explicacion": "Es el antipatrón «fuga de infraestructura»: `Page<T>` de Spring Data dentro de `application`. Un puerto se expresa con tipos del dominio o de la propia aplicación; si nombra el framework, el núcleo deja de poder probarse y evolucionar sin él."
+    },
+    {
+      "id": "d7-e43",
+      "tema": "hexagono-anemico",
+      "tipo": "test",
+      "concepto": "d7-antipatrones",
+      "dificultad": 2,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "Un proyecto tiene paquetes `domain`, `application` e `infrastructure`, puertos y adaptadores bien cableados y ArchUnit en verde. Pero `Pedido` solo tiene getters y setters, y todas las reglas están en los servicios de aplicación. ¿Cuál es el diagnóstico?",
+      "opciones": [
+        { "texto": "Hexágono anémico: se paga la estructura sin un dominio que proteja las reglas", "correcta": true, "porque": "La dificultad real de hexagonal es el dominio rico. Sin él quedan los costes (puertos, mappers, ficheros) y ningún beneficio." },
+        { "texto": "Mapper hell: sobran conversiones entre el agregado y la entidad de persistencia", "porque": "Ese antipatrón va de traducciones encadenadas en un CRUD trivial; aquí el problema es dónde vive la lógica." },
+        { "texto": "Puertos para todo: hay demasiadas interfaces con una sola implementación", "porque": "El enunciado no habla de interfaces de más, sino de un dominio sin comportamiento." },
+        { "texto": "Ninguno: con ArchUnit en verde, la arquitectura hexagonal está correctamente aplicada", "porque": "ArchUnit comprueba hacia dónde apuntan las dependencias, no si las reglas viven en las entidades." }
+      ],
+      "explicacion": "Un hexágono a medias suma costes sin aportar nada. El caso de uso solo orquesta (buscar, llamar al dominio, guardar, publicar); las reglas viven en el agregado, con métodos de negocio como `confirmar()` en lugar de `setEstado()`."
+    },
+    {
+      "id": "d7-e44",
+      "tipo": "test",
+      "concepto": "d7-sistema-vs-aplicacion",
+      "dificultad": 2,
+      "examen": true,
+      "enClase": true,
+      "pregunta": "Los servicios de Pagos y Envíos necesitan datos de los pedidos. Alguien propone publicar un `pedidos-domain.jar` con la clase `Pedido` y usarlo en los tres microservicios. ¿Qué habría que responderle?",
+      "opciones": [
+        { "texto": "Que no: cada servicio tiene su propio modelo; compartir el dominio crea un monolito distribuido", "correcta": true, "porque": "`Pedido` en Pagos puede ser solo `(pedidoId, importe)`. Entre hexágonos viajan mensajes o HTTP, nunca objetos de dominio." },
+        { "texto": "Que sí: así los tres servicios hablan el mismo lenguaje ubicuo y no hay que traducir nada entre ellos", "porque": "El lenguaje ubicuo es de cada bounded context. Traducir en la frontera es justo el trabajo de los adaptadores." },
+        { "texto": "Que sí, siempre que el jar solo contenga entidades y value objects, y no servicios de dominio", "porque": "Sigue atando la evolución de los tres servicios al modelo interno de Pedidos." },
+        { "texto": "Que no: lo correcto es que Pagos y Envíos lean directamente las tablas de la base de datos de Pedidos", "porque": "Eso acopla aún más: los otros servicios dependerían del esquema interno de Pedidos." }
+      ],
+      "explicacion": "Un hexágono por servicio, cada uno con su dominio. Para Pedidos, otro servicio es un sistema externo más: se accede por un puerto de salida con lenguaje propio y un adaptador que traduce el modelo remoto (la capa anticorrupción). Los contratos versionados viven en los adaptadores."
+    },
+    {
+      "id": "d7-e45",
+      "tipo": "emparejar",
+      "concepto": "d7-sistema-vs-aplicacion",
+      "dificultad": 2,
+      "enunciado": "Une cada concepto de DDD estratégico con su forma de materializarse en hexagonal.",
+      "pares": [
+        { "izq": "Bounded context", "der": "Un hexágono: un módulo del monolito o un microservicio" },
+        { "izq": "Capa anticorrupción", "der": "Adaptador de salida que traduce el modelo remoto al propio" },
+        { "izq": "Lenguaje ubicuo", "der": "Nombres de dominio y de puertos: `PasarelaDePago`, no `StripeClient`" },
+        { "izq": "Open host service: la API que un contexto ofrece a los demás", "der": "Adaptador de entrada con un contrato público versionado" },
+        { "izq": "Eventos de dominio", "der": "Salen por un puerto de salida y los consume un adaptador de entrada de otro contexto" }
+      ],
+      "explicacion": "DDD estratégico decide dónde están las fronteras del modelo; hexagonal, cómo se protege cada modelo de la tecnología. Por eso se dibuja primero el mapa de contextos y luego los hexágonos: un hexágono que mezcla dos contextos está mal cortado, por limpios que sean sus puertos."
+    },
+    {
+      "id": "d7-e46",
+      "tipo": "ordenar",
+      "concepto": "d7-sistema-vs-aplicacion",
+      "dificultad": 3,
+      "enunciado": "Monolito modular con Spring Modulith: Pedidos confirma un pedido y Pagos inicia el cobro. El listener de Pagos usa `@ApplicationModuleListener`, que se ejecuta tras el commit de quien publicó el evento. Ordena lo que ocurre.",
+      "pasos": [
+        "`ConfirmarPedidoService` llama a `pedido.confirmar()` y guarda el pedido",
+        "El servicio publica `PedidoConfirmado` por su puerto `PublicadorDeEventos`",
+        "El adaptador de salida delega en el `ApplicationEventPublisher` de Spring",
+        "La transacción de Pedidos hace commit",
+        "`PedidoConfirmadoListener`, adaptador de entrada de Pagos, recibe el evento",
+        "El listener invoca `IniciarCobroUseCase` en una transacción propia"
+      ],
+      "explicacion": "Los módulos se integran por eventos: Pedidos publica por un puerto de salida y Pagos escucha con un adaptador de entrada que llama a su propio caso de uso. El listener se ejecuta tras el commit de quien publicó y en su propia transacción. Si un módulo se extrae a microservicio, solo cambian los adaptadores de eventos."
+    },
+    {
+      "id": "d7-e47",
+      "tipo": "dependencia",
+      "concepto": "d7-sistema-vs-aplicacion",
+      "dificultad": 1,
+      "origen": {
+        "zona": "servicio",
+        "nombre": "AnadirLineaService"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "CatalogoProductos"
+      },
+      "permitida": true,
+      "explicacion": "El catálogo es otro sistema (otro bounded context). El servicio depende de un puerto de salida escrito en el lenguaje del dominio que lo consume; el adaptador que hace HTTP y traduce el modelo remoto queda fuera, y en los tests se sustituye por un doble."
+    },
+    {
+      "id": "d7-e48",
+      "tipo": "vf",
+      "concepto": "d7-sistema-vs-aplicacion",
+      "dificultad": 1,
+      "enClase": true,
+      "afirmacion": "En un sistema de microservicios, todos los servicios deben usar la misma arquitectura interna para que el sistema sea coherente.",
+      "respuesta": false,
+      "explicacion": "Microservicios es una decisión de sistema; la arquitectura interna se decide servicio a servicio. Uno con negocio rico e integraciones pide hexagonal; uno de dos endpoints con lógica trivial no necesita un hexágono con todos sus puertos: le basta VSA o capas simples."
+    },
+    {
+      "id": "d7-e49",
+      "tipo": "clasificar",
+      "concepto": "d7-adaptadores-modernos",
+      "dificultad": 1,
+      "enunciado": "¿Qué papel tiene cada pieza en el hexágono?",
+      "categorias": [
+        { "id": "in", "nombre": "Adaptador de entrada" },
+        { "id": "out", "nombre": "Adaptador de salida" },
+        { "id": "puerto", "nombre": "Puerto (application)" }
+      ],
+      "items": [
+        { "texto": "`PagoRecibidoKafkaListener`", "categoria": "in", "porque": "Traduce un mensaje del topic a un comando, igual que un controller traduce HTTP." },
+        { "texto": "Bean `Function` de Spring Cloud Function que confirma pedidos", "categoria": "in", "porque": "En serverless, la función es el punto de entrada: otro adaptador que invoca el caso de uso." },
+        { "texto": "`PedidoConfirmadoListener` del módulo Pagos", "categoria": "in", "porque": "Escucha un evento de otro módulo e invoca su propio caso de uso." },
+        { "texto": "`KafkaPublicadorDeEventosAdapter`", "categoria": "out", "porque": "Implementa `PublicadorDeEventos` traduciendo eventos de dominio a mensajes." },
+        { "texto": "Adaptador Outbox que guarda el evento en una tabla", "categoria": "out", "porque": "Otra implementación del mismo puerto de publicación." },
+        { "texto": "Cliente HTTP que consulta precios al servicio de Catálogo", "categoria": "out", "porque": "La aplicación lo dirige a través de un puerto de salida; además traduce el modelo remoto." },
+        { "texto": "`PublicadorDeEventos`: la interfaz con la que el caso de uso anuncia eventos", "categoria": "puerto", "porque": "Interfaz de salida definida por la aplicación." },
+        { "texto": "`MarcarComoPagadoUseCase`: la interfaz que invoca quien quiere marcar un pedido como pagado", "categoria": "puerto", "porque": "Interfaz de entrada: el contrato del caso de uso." }
+      ],
+      "explicacion": "Kafka, Lambda o los eventos de Spring son infraestructura y siempre aparecen como adaptadores: de entrada si dirigen la aplicación, de salida si la aplicación los dirige. Los puertos son las interfaces del interior y no saben qué tecnología hay al otro lado."
+    },
+    {
+      "id": "d7-e50",
+      "tipo": "multi",
+      "concepto": "d7-adaptadores-modernos",
+      "dificultad": 2,
+      "pregunta": "Hay que añadir un segundo canal de entrada a `ConfirmarPedidoUseCase`: un listener Kafka del topic `checkout.completado`. De estos ficheros de producción, ¿cuáles se crean o modifican?",
+      "opciones": [
+        { "texto": "Un `CheckoutCompletadoKafkaListener` nuevo en `infrastructure.adapter.in.messaging`", "correcta": true, "porque": "Es un adaptador de entrada más: traduce el mensaje a `ConfirmarPedidoCommand` e invoca el puerto." },
+        { "texto": "`ConfirmarPedidoUseCase`", "porque": "El puerto de entrada no cambia: no sabe quién le llama." },
+        { "texto": "`ConfirmarPedidoService`", "porque": "La orquestación es la misma venga la orden por HTTP o por Kafka." },
+        { "texto": "`Pedido`", "porque": "Las reglas de confirmación no dependen del canal." },
+        { "texto": "`PedidoController`", "porque": "Es otro adaptador de entrada, independiente del nuevo." },
+        { "texto": "`PedidoPersistenceAdapter`", "porque": "La persistencia no se entera de que hay un canal nuevo." }
+      ],
+      "explicacion": "Cero ficheros de dominio y de aplicación tocados: un adaptador nuevo y nada más. Queda pendiente la idempotencia (si el mensaje llega dos veces, la segunda confirmación falla por transición inválida). La ventaja crece cuando son cinco casos de uso por tres canales."
+    },
+    {
+      "id": "d7-e51",
+      "tipo": "test",
+      "concepto": "d7-adaptadores-modernos",
+      "dificultad": 3,
+      "pregunta": "`ConfirmarPedidoService` guarda el pedido y publica `PedidoConfirmado` por el puerto `PublicadorDeEventos`, cuyo adaptador envía a Kafka dentro de la transacción. A veces el mensaje sale aunque el commit falle. ¿Qué cambia al aplicar Transactional Outbox?",
+      "opciones": [
+        { "texto": "Se escribe otro adaptador de `PublicadorDeEventos`; servicio y dominio no cambian", "correcta": true, "porque": "El adaptador nuevo guarda el evento en una tabla dentro de la misma transacción y se publica después. Para el caso de uso es el mismo puerto." },
+        { "texto": "El servicio pasa a recibir `KafkaTemplate` para decidir él mismo cuándo se envía el mensaje", "porque": "Metería infraestructura en la aplicación y no resolvería la atomicidad." },
+        { "texto": "`Pedido` pasa a guardar sus eventos pendientes en una tabla propia mediante JPA", "porque": "El dominio no sabe de tablas ni de JPA; el outbox es un detalle de infraestructura." },
+        { "texto": "Se elimina el puerto `PublicadorDeEventos` y el controller publica tras responder", "porque": "El adaptador de entrada no debe encargarse de la consistencia de los eventos, y otros canales se quedarían sin publicarlos." }
+      ],
+      "explicacion": "Publicar en Kafka dentro de la transacción de BD no es atómico: si el commit falla, el mensaje ya salió. El outbox guarda el evento en la misma transacción y lo publica después. En hexagonal es, simplemente, otro adaptador del mismo puerto de salida."
+    },
+    {
+      "id": "d7-e52",
+      "tipo": "cazar",
+      "concepto": "d7-adaptadores-modernos",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Adaptador de entrada Kafka del hexágono de Pedidos. Marca las líneas que no deberían estar en él.",
+      "contexto": "infrastructure/adapter/in/messaging/PagoRecibidoKafkaListener.java (hexagonal)",
+      "codigo": "package com.curso.pedidos.infrastructure.adapter.in.messaging;\n\n@Component\nclass PagoRecibidoKafkaListener {\n\n    record PagoRecibidoMensaje(String pedidoId, String referenciaPago) {\n    }\n\n    private final MarcarComoPagadoUseCase marcarComoPagado;\n    private final PedidoJpaRepository jpa;\n\n    // constructor omitido\n\n    @KafkaListener(topics = \"pagos.eventos\", groupId = \"pedidos\")\n    void on(PagoRecibidoMensaje mensaje) {\n        UUID id = UUID.fromString(mensaje.pedidoId());\n        jpa.actualizarEstado(id, \"PAGADO\");\n        var command = new MarcarComoPagadoCommand(new PedidoId(id));\n        marcarComoPagado.ejecutar(command);\n    }\n}",
+      "culpables": [
+        { "linea":10,"porque": "Un adaptador de entrada no depende de la persistencia: los adaptadores no se conocen entre sí. Su única puerta al interior es el puerto de entrada." },
+        { "linea":17,"porque": "Cambia el estado del pedido directamente en la base de datos, saltándose el caso de uso y las reglas de `Pedido.marcarComoPagado()`. Un adaptador solo traduce." }
+      ],
+      "explicacion": "Un listener Kafka tiene el mismo papel que un controller: traducir un protocolo a un comando e invocar el puerto de entrada. `@Component`, `@KafkaListener` y el record del mensaje son normales en un adaptador; decidir estados o tocar la base de datos por su cuenta, no."
+    },
+    {
+      "id": "d7-e53",
+      "tipo": "ordenar",
+      "concepto": "d7-adaptadores-modernos",
+      "dificultad": 2,
+      "enunciado": "Event-driven con Kafka: llega un mensaje de pago recibido al hexágono de Pedidos. Ordena el recorrido.",
+      "pasos": [
+        "Llega un `PagoRecibidoMensaje` al topic `pagos.eventos`",
+        "`PagoRecibidoKafkaListener` lo traduce a un `MarcarComoPagadoCommand`",
+        "El listener invoca el puerto de entrada `MarcarComoPagadoUseCase`",
+        "El servicio carga el pedido con `PedidoRepository`",
+        "`pedido.marcarComoPagado()` aplica la regla dentro del agregado",
+        "El servicio guarda el pedido y publica `PedidoPagado` por `PublicadorDeEventos`",
+        "`KafkaPublicadorDeEventosAdapter` lo traduce a un mensaje del topic `pedidos.eventos`"
+      ],
+      "explicacion": "Kafka aparece dos veces y las dos como adaptador: de entrada (el listener traduce el mensaje a un comando) y de salida (el publicador traduce el evento de dominio a un mensaje). En medio, el caso de uso y el dominio son los mismos que si la orden llegara por HTTP."
+    },
+    {
+      "id": "d7-e54",
+      "tipo": "dependencia",
+      "concepto": "d7-adaptadores-modernos",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "PagoRecibidoKafkaListener"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "PedidoPersistenceAdapter"
+      },
+      "permitida": false,
+      "explicacion": "Los adaptadores no se conocen entre sí. Un adaptador de entrada solo habla con el interior a través de un puerto de entrada (`MarcarComoPagadoUseCase`). Así el caso de uso y el dominio siguen siendo el único camino hacia la persistencia, llegue la orden por HTTP o por Kafka."
+    },
+    {
+      "id": "d7-e55",
+      "tipo": "test",
+      "concepto": "d7-matriz-decision",
+      "dificultad": 3,
+      "enClase": true,
+      "pregunta": "Un servicio nuevo llega con una especificación llena de reglas de negocio: transiciones de estado, importes mínimos y cuándo se puede cancelar. El equipo propone Vertical Slice extremo y «ya llevaremos las reglas al dominio cuando se repitan». ¿Qué responde la matriz de decisión?",
+      "opciones": [
+        { "texto": "Que con reglas ricas desde el principio compensa un hexágono (o el híbrido) que las proteja en el dominio desde ya", "correcta": true, "porque": "La pregunta decisiva es si el dominio es rico, y aquí la especificación ya lo dice. Esperar a que se repitan es escribir primero las reglas como `if` sueltos en cada slice." },
+        { "texto": "Que Vertical Slice es lo indicado: el servicio es nuevo y conviene arrancar barato", "porque": "Arrancar barato encaja con prototipos, CRUD y servicios de lógica trivial. Con reglas ricas, lo que se ahorra al principio se paga después en duplicación." },
+        { "texto": "Que Clean con Presenter, porque es la arquitectura pensada para reglas complejas", "porque": "La matriz reserva el Presenter para cuando un mismo caso de uso sale por varias vistas (REST, HTML, PDF), no para reglas complejas." },
+        { "texto": "Que da igual el estilo: con reglas ricas, las tres arquitecturas acaban costando lo mismo", "porque": "El coste no desaparece, se mueve: cada estilo paga en un sitio distinto, y con reglas ricas el hexágono es el que mejor amortiza la estructura." }
+      ],
+      "explicacion": "La matriz pregunta primero por el dominio. En clase el formador matizó el mantra de Vertical Slice («cuando se repite, se refactoriza hacia el dominio, no antes»): si la especificación ya trae reglas de negocio o criterios de aceptación, se empieza por el dominio. No choca con el material: ese «no antes» va contra abstraer por anticipado, no contra modelar reglas que ya se conocen."
+    }
+  ]
+}

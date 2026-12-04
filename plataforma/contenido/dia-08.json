@@ -1,0 +1,1092 @@
+{
+  "dia": 8,
+  "titulo": "Proyecto final: del monolito al hexágono",
+  "subtitulo": "Migrar un monolito en capas a hexagonal sin romper su API, demostrar con medidas que ha funcionado y saber cuándo no merece la pena.",
+  "mantra": "No reescribimos: estrangulamos. Un test, un paso, un commit, y el monolito se convierte en hexágono sin que el cliente se entere.",
+  "conceptos": [
+    {
+      "id": "d8-diagnostico-capas",
+      "titulo": "El diagnóstico: qué duele en las capas",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "El monolito de pedidos es un Spring Boot en tres capas normal, de los que se heredan. Le duelen tres cosas: una clase con varios papeles, llamadas externas dentro de la transacción y reglas fuera de sitio.",
+      "detalle": [
+        "`PedidoEntity` es a la vez tabla, modelo y JSON del API. Renombrar una columna rompe el contrato REST.",
+        "`PedidoService` es `@Transactional` y dentro llama por HTTP a la pasarela de pago. Si después hay rollback, el cliente ya está cobrado.",
+        "Hay reglas de negocio en `PedidoController`, como el descuento de noviembre. Ahí no se pueden reutilizar desde Kafka ni probar sin HTTP."
+      ],
+      "trampa": "Empezar a arreglarlo sin red: el monolito no tiene ni un test. Lo primero es un test de caracterización, que fija lo que el API hace hoy.",
+      "mantra": "Antes de cambiar el código, entiende qué hace. Antes de entenderlo, escribe un test que lo diga.",
+      "fuente": "docs/day-08/01-enunciado-proyecto-final.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-strangler-branch",
+      "titulo": "Strangler Fig y Branch by Abstraction",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "Strangler Fig sustituye el sistema viejo por trozos, endpoint a endpoint. Branch by Abstraction pone una abstracción delante de la pieza que cambia: esa abstracción es un puerto.",
+      "detalle": [
+        "Strangler Fig: construyes lo nuevo alrededor de lo viejo y desvías funcionalidad poco a poco. Primero el hexágono atiende solo `confirmar`; lo demás sigue en el código viejo.",
+        "Branch by Abstraction: el controlador llama al puerto `ConfirmarPedidoUseCase`. Su primera implementación es temporal y delega en el `PedidoService` viejo; después llega la nueva, `ConfirmarPedidoService`.",
+        "Un flag de configuración elige entre la implementación vieja y la nueva. Si los tests de caracterización pasan con ambas, conmutar es seguro, y volver atrás es cambiar el flag."
+      ],
+      "trampa": "Conservar «por si acaso» el camino viejo de lo ya migrado. Dos caminos vivos para lo mismo son peor que el monolito original: cada bug se arregla en dos sitios.",
+      "mantra": "El puerto que creas para migrar es el mismo que se queda para siempre.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-dominio-rico",
+      "titulo": "Extraer el dominio rico de la entidad JPA",
+      "esencial": true,
+      "zona": "dominio",
+      "idea": "De la `PedidoEntity` anémica sale un `Pedido` en Java puro que protege sus invariantes. La entidad JPA se muda a infraestructura como `PedidoJpaEntity`.",
+      "detalle": [
+        "`Pedido` no tiene setters. Cambia con métodos de negocio como `confirmar` o `cancelar`, que validan primero y lanzan una excepción de dominio si la regla no se cumple.",
+        "Los value objects como `Dinero`, `Cantidad` o `PedidoId` son `record`: inmutables, validados en el constructor e iguales por valor.",
+        "Dos factorías: `Pedido.crear(...)` para pedidos nuevos, que nacen en `BORRADOR`, y `Pedido.reconstituir(...)` para rehidratar desde la BD sin validar transiciones ni emitir eventos."
+      ],
+      "ejemplo": {
+        "titulo": "La regla vive en el agregado, no en el servicio",
+        "codigo": "public void cancelar(Instant ahora) {\n    if (estado == EstadoPedido.ENVIADO\n            || estado == EstadoPedido.CANCELADO) {\n        throw new TransicionDeEstadoInvalidaException(estado, \"cancelar\");\n    }\n    estado = EstadoPedido.CANCELADO;\n    eventos.add(new PedidoCancelado(id, ahora));\n}"
+      },
+      "trampa": "Poner `@Entity` en `Pedido` «para no duplicar». El día que cambie una columna, tu dominio cambiará con ella. La duplicación con `PedidoJpaEntity` es deliberada.",
+      "mantra": "Un modelo rico vale más que diez servicios.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-caso-de-uso",
+      "titulo": "El servicio de aplicación orquesta, no decide",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "Un caso de uso orquesta: busca el pedido, llama a su método de negocio, lo guarda y publica sus eventos. Las reglas de negocio no viven en él, sino en `Pedido`.",
+      "detalle": [
+        "`CancelarPedidoService` es el patrón mínimo: no tiene ni un `if` de negocio. El que impide cancelar un pedido enviado está dentro de `pedido.cancelar(...)`.",
+        "El servicio depende solo de abstracciones: implementa su puerto de entrada y recibe los puertos de salida por constructor. Nunca inyecta `PedidoJpaRepository`.",
+        "El servicio es Java plano, sin anotaciones de Spring. El único sitio donde se hace `new` de los servicios es `BeanConfiguration`, en `infrastructure.config`."
+      ],
+      "ejemplo": {
+        "titulo": "CancelarPedidoService: buscar, dominio, guardar, publicar",
+        "codigo": "public void ejecutar(PedidoId pedidoId) {\n    unidadDeTrabajo.ejecutar(() -> {        // una transacción de BD\n        Pedido pedido = pedidos.buscarPorId(pedidoId)\n            .orElseThrow(() -> new PedidoNoEncontradoException(pedidoId));\n        pedido.cancelar(clock.instant());   // la regla vive en Pedido\n        pedidos.guardar(pedido);\n        publicador.publicar(pedido.extraerEventos());\n    });\n}"
+      },
+      "trampa": "Dejar las reglas en el servicio con un agregado de solo getters y setters. Eso es un modelo anémico: el hexágono solo te dará más carpetas.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-transaccion-corta",
+      "titulo": "Nada externo dentro de una transacción",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "Una transacción de BD solo protege la BD: un rollback no deshace un cobro. Las llamadas externas (HTTP, SMTP, Kafka) van fuera: antes de abrirla o después del commit.",
+      "detalle": [
+        "El legacy cobraba dentro de `@Transactional`. Mientras la pasarela responde, la conexión de BD sigue retenida; si después hay rollback, el cargo ya está hecho.",
+        "`ConfirmarPedidoService` cambia el orden: primero cobra con `pasarela.cobrar(...)`; después, en una transacción corta, marca como pagado y guarda; tras el commit, notifica por email.",
+        "Si el cobro va bien pero la transacción falla, el servicio llama a `pasarela.anularCobro(referencia)` y relanza la excepción. Es la compensación: nunca se cobra sin pedido."
+      ],
+      "ejemplo": {
+        "titulo": "El esqueleto de ConfirmarPedidoService.ejecutar",
+        "codigo": "pedido.confirmar(clock.instant());            // sin transacción\nvar resultado = pasarela.cobrar(...);         // HTTP, fuera: da la referencia\ntry {\n    unidadDeTrabajo.ejecutar(() -> {          // transacción corta\n        pedido.marcarComoPagado(referencia, clock.instant());\n        pedidos.guardar(pedido);\n    });\n} catch (RuntimeException e) {\n    pasarela.anularCobro(referencia);         // compensación\n    throw e;\n}\nnotificador.notificarConfirmacion(pedido);    // tras el commit"
+      },
+      "trampa": "Creer que anular el cobro es gratis. Si `anularCobro` también falla, hacen falta reintentos o una saga.",
+      "mantra": "Persistir en una transacción corta; lo externo, antes con compensación o después del commit.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-cuando-compensa",
+      "titulo": "El hexágono es una herramienta, no una religión",
+      "esencial": true,
+      "zona": "todo",
+      "idea": "El hexágono paga cuando hay reglas de negocio que proteger y tecnología que va a cambiar. En un CRUD sin reglas es sobreingeniería: bastan Vertical Slice o unas capas simples.",
+      "detalle": [
+        "Un hexágono para un CRUD de tablas maestras son cinco clases para guardar un nombre: puertos y mappers que no protegen ninguna regla.",
+        "Un hexágono a medias suma costes sin dar nada a cambio. Si `Pedido` solo tiene getters y setters y las reglas siguen en los servicios, tienes más carpetas y ningún dominio protegido.",
+        "No todo el sistema necesita la misma arquitectura: reembolsos e informes se quedan en capas mientras pedidos es hexagonal."
+      ],
+      "trampa": "El big bang: «reescribimos todo en hexagonal». Meses sin entregar y proyecto cancelado. Empieza por el endpoint más doloroso.",
+      "mantra": "No hay arquitectura universal: hay contexto.",
+      "fuente": "docs/day-08/06-tips-y-cierre-del-curso.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-golden-master",
+      "titulo": "Golden master: la red antes de tocar nada",
+      "zona": "todo",
+      "idea": "Un test de caracterización fija lo que el sistema hace hoy, no lo que debería hacer. El golden master guarda la respuesta del API en un fichero la primera vez y después compara.",
+      "detalle": [
+        "Antes, el sistema tiene que ser determinista. El legacy lee la fecha real para el descuento de noviembre, así que se introduce un `Clock`: el único cambio sin red que se permite.",
+        "Caracterizar revela bugs, como un `GET` de un id inexistente que da 200 vacío. Los casos felices se mantienen idénticos; los errores cambian a propósito.",
+        "Cada cambio de comportamiento deliberado va en un commit propio que actualiza su golden master. Nunca se mezcla con un refactor."
+      ],
+      "trampa": "Regenerar todos los golden masters «porque fallan». Si un caso feliz falla durante un refactor, lo que está mal es el refactor, no el fichero.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md"
+    },
+    {
+      "id": "d8-plan-por-fases",
+      "titulo": "El plan: seis fases, siempre en verde",
+      "zona": "todo",
+      "idea": "La migración se hace en seis fases ordenadas. Cada una termina con la suite en verde y un commit pequeño.",
+      "detalle": [
+        "El orden, de la fase 0 a la 5: red de seguridad, dominio puro, puertos con el código viejo detrás, casos de uso, adaptadores y, al final, conmutar y retirar lo viejo.",
+        "En la fase 1, la del dominio, solo se añade código: nadie usa todavía `Pedido`, así que el API no cambia y el golden master sigue en verde.",
+        "El golden master manda. Si se rompe, no se arregla el test: se entiende qué comportamiento se ha cambiado."
+      ],
+      "mantra": "No reescribimos: estrangulamos. Un test, un paso, un commit.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md"
+    },
+    {
+      "id": "d8-puertos",
+      "titulo": "Puertos: contratos en el idioma del negocio",
+      "zona": "aplicacion",
+      "idea": "Un puerto es una interfaz que define la aplicación con lo que ofrece o lo que necesita, en lenguaje de negocio. El puerto dice qué se necesita; el adaptador, cómo se consigue.",
+      "detalle": [
+        "Es `PasarelaDePago`, no `StripeClient`. Con un nombre de tecnología, el día que la cambies renombrarás media aplicación.",
+        "En la firma de un puerto solo hay tipos del dominio, del propio puerto o del JDK. `cobrar` devuelve un `ResultadoPago`, no una respuesta HTTP.",
+        "Puertos de entrada: uno por caso de uso, como `ConfirmarPedidoUseCase`. Puertos de salida: lo que la aplicación necesita, como `PedidoRepository` o `PasarelaDePago`."
+      ],
+      "trampa": "Puertos que copian `JpaRepository` o un puerto por clase «por si acaso». Los puertos van solo en las fronteras y con lo que el caso de uso necesita.",
+      "mantra": "El puerto nombra la necesidad, no la tecnología.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-adaptadores",
+      "titulo": "Adaptadores: traductores delgados y aburridos",
+      "zona": "fuera",
+      "idea": "Un adaptador traduce entre el mundo de fuera y los objetos del núcleo, y nada más. Si tiene un `if` de negocio, ese `if` se ha escapado del hexágono.",
+      "detalle": [
+        "En los dos lados la dependencia va del adaptador al puerto: el de entrada lo llama, el de salida lo implementa.",
+        "Entrada: `PedidoController` traduce HTTP a un comando, llama al puerto de entrada y traduce el resultado a `PedidoResponse`. Nunca devuelve entidades JPA.",
+        "Salida: `PedidoPersistenceAdapter` implementa `PedidoRepository` y usa un mapper para pasar de `Pedido` a `PedidoJpaEntity` y volver."
+      ],
+      "ejemplo": {
+        "titulo": "Un endpoint del controlador: traduce, llama, traduce",
+        "codigo": "@PostMapping(\"/{id}/confirmar\")\nPedidoResponse confirmar(@PathVariable UUID id,\n                         @RequestParam String tokenTarjeta) {\n    PedidoId pedidoId = new PedidoId(id);\n    confirmarPedido.ejecutar(\n            new ConfirmarPedidoCommand(pedidoId, tokenTarjeta));\n    return PedidoResponse.desde(consultarPedido.porId(pedidoId));\n}"
+      },
+      "trampa": "Que el controlador dependa de `ConfirmarPedidoService` en vez del puerto, o que web llame a persistencia. Los adaptadores no se conocen entre sí.",
+      "mantra": "El controlador traduce, llama y traduce. El código interesante tiene que estar dentro.",
+      "fuente": "docs/day-08/02-migracion-arquitectonica.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-tests-por-capa",
+      "titulo": "Cada capa con su test",
+      "zona": "todo",
+      "idea": "La solución se prueba por niveles: dominio y casos de uso sin Spring, en milisegundos; cada adaptador con su herramienta; por encima, el golden master y ArchUnit.",
+      "detalle": [
+        "Casos de uso: se hace `new` del servicio con dobles de sus puertos, como un repositorio fake en memoria escrito a mano. No hace falta Spring ni base de datos.",
+        "El servicio se puede probar sin Spring porque depende de interfaces, sus puertos, y las recibe por constructor.",
+        "Si los tests de dominio tardan más de un par de segundos, algo está arrancando un contexto de Spring donde no debe."
+      ],
+      "trampa": "Mockear lo que no es tuyo, como `RestClient`: salen tests frágiles que no prueban el contrato real. Mockea tus puertos y prueba los adaptadores con WireMock.",
+      "fuente": "docs/day-08/05-solucion-de-referencia.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-cambio-en-el-borde",
+      "titulo": "Después de migrar: cada evolución es un adaptador",
+      "zona": "fuera",
+      "idea": "El hexágono abarata los siguientes pasos. Kafka, un microservicio de pagos o la observabilidad se añaden en el borde, sin tocar el dominio ni los casos de uso.",
+      "detalle": [
+        "Recibir confirmaciones por Kafka es un adaptador de entrada más: un listener que llama al mismo `ConfirmarPedidoUseCase` que el REST, sin duplicar lógica.",
+        "Publicar en Kafka es un adaptador nuevo de `PublicadorDeEventos`. Traduce los eventos de dominio, que son internos, a eventos de integración versionados.",
+        "Extraer pagos a un microservicio: el corte ya existe, es el puerto `PasarelaDePago`. Cambia un adaptador."
+      ],
+      "trampa": "Extraer microservicios antes de tener el hexágono: cortas por donde puedes, no por donde debes, y acabas con un monolito distribuido.",
+      "mantra": "Cambio de tecnología = cambio en el borde, nunca en el centro.",
+      "fuente": "docs/day-08/03-aplicacion-en-arquitecturas-modernas.md"
+    },
+    {
+      "id": "d8-fitness-functions",
+      "titulo": "Fitness functions: la arquitectura en el pipeline",
+      "zona": "todo",
+      "idea": "«Hemos migrado a hexagonal» es una hipótesis que hay que demostrar hoy y seguir demostrando dentro de seis meses. Lo que no se mide en el pipeline se degrada.",
+      "detalle": [
+        "Una fitness function es una regla de arquitectura hecha test: `ArquitecturaHexagonalTest`, con ArchUnit, rompe el build si `domain` importa frameworks o si los adaptadores se conocen entre sí.",
+        "La métrica que le importa al negocio: cuántos ficheros se tocan para cambiar de pasarela. De unos 12 en el legacy a un adaptador y su test.",
+        "Durante la migración, `FreezingArchRule` congela las violaciones del legacy para que solo fallen las nuevas: la deuda solo puede bajar."
+      ],
+      "trampa": "Exigir 90 % de cobertura global: obliga a testear getters de DTOs y configuración. Exige alto donde está el valor: dominio y aplicación.",
+      "mantra": "Una regla de arquitectura que no está en el pipeline es una sugerencia.",
+      "fuente": "docs/day-08/04-evaluacion-del-sistema.md",
+      "enClase": true
+    },
+    {
+      "id": "d8-adr",
+      "titulo": "ADR y revisión humana: decidir y dejarlo escrito",
+      "zona": "todo",
+      "idea": "Las métricas dicen si cumples las reglas, no si las reglas son las adecuadas. Eso lo deciden personas, y un ADR deja escrita la decisión.",
+      "detalle": [
+        "Un ADR es un documento corto, en el repo, que captura una decisión arquitectónica: Estado, Contexto, Decisión y Consecuencias, las buenas y las malas.",
+        "Los ADR se numeran y no se borran: si una decisión cambia, se escribe otro que sustituye al anterior.",
+        "Cada decisión verificable del ADR debería tener su fitness function. Si dice «dominio sin frameworks», existe la regla de ArchUnit."
+      ],
+      "trampa": "Revisar nombres y formato en lugar de la arquitectura. Para el estilo está el formateador; en la revisión se discute dónde vive cada decisión.",
+      "fuente": "docs/day-08/04-evaluacion-del-sistema.md"
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d8-e01",
+      "tema": "entidad-jpa-como-json",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-diagnostico-capas",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "En un monolito en capas, la entidad JPA `PedidoEntity` es lo que el controlador recibe y devuelve como JSON. ¿Qué consecuencia tiene ese doble papel?",
+      "opciones": [
+        { "texto": "Renombrar una columna de la tabla cambia también el contrato del API", "correcta": true, "porque": "La misma clase es tabla y DTO: cualquier cambio de persistencia sale por el JSON, y un campo sensible como `tokenTarjeta` queda expuesto salvo que alguien lo tape con `@JsonIgnore`." },
+        { "texto": "JPA absorbe los cambios de esquema y el API no llega a enterarse", "porque": "Es justo al revés: sin un DTO en medio nada absorbe el cambio, y lo que se toca en la tabla sale tal cual por el JSON." },
+        { "texto": "Hibernate deja de poder persistir una clase que lleva anotaciones de Jackson", "porque": "Sí puede: el legacy funciona así. El problema no es técnico, es de acoplamiento." },
+        { "texto": "El servicio deja de ser transaccional al serializar la entidad", "porque": "La transacción no depende de cómo se serialice la respuesta; lo que queda acoplado es el esquema de BD con el API." }
+      ],
+      "explicacion": "Una clase, una razón para cambiar. Si la entidad JPA hace de tabla y de JSON, cambiar la BD rompe el API (y al revés). El remedio es separar: modelo de dominio, entidad JPA en persistencia y DTOs en el adaptador web."
+    },
+    {
+      "id": "d8-e02",
+      "tipo": "emparejar",
+      "concepto": "d8-diagnostico-capas",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Une cada síntoma del monolito de pedidos con la consecuencia que provoca.",
+      "pares": [
+        { "izq": "El controlador inyecta el repositorio", "der": "Se salta el servicio y sus reglas: se puede cancelar un pedido enviado" },
+        { "izq": "Cobro HTTP dentro de `@Transactional`", "der": "Si hay rollback, el cliente ya está cobrado y el pedido no consta" },
+        { "izq": "Email SMTP dentro de la transacción", "der": "Un efecto no crítico alarga la transacción hasta 20 segundos y bloquea filas" },
+        { "izq": "Descuento calculado en el controlador", "der": "Esa regla de precio no se puede reutilizar desde Kafka ni probar sin HTTP" },
+        { "izq": "`RuntimeException` genérica para todo", "der": "El cliente no distingue «sin stock» de un error interno: todo es 500" },
+        { "izq": "`@Autowired` en campos", "der": "La clase no se puede instanciar sin Spring y oculta sus dependencias" }
+      ],
+      "explicacion": "Cada dolor tiene una causa de diseño concreta y se arregla en una fase: reglas al dominio, orquestación a casos de uso, efectos externos detrás de puertos y fuera de la transacción, errores con excepciones de dominio y constructores en lugar de inyección por campo."
+    },
+    {
+      "id": "d8-e03",
+      "tipo": "vf",
+      "concepto": "d8-diagnostico-capas",
+      "dificultad": 2,
+      "afirmacion": "En el monolito, `PedidoService` conoce la URL y la API key de la pasarela mediante `@Value`. Al migrar al hexágono, esa configuración pasa al caso de uso `ConfirmarPedidoService`.",
+      "respuesta": false,
+      "explicacion": "La configuración técnica (URLs, API keys, timeouts) vive en el adaptador que la usa: `PagosProperties`, junto a `StripeLikePasarelaAdapter`. El caso de uso solo conoce el puerto `PasarelaDePago` y no sabe ni que detrás hay HTTP."
+    },
+    {
+      "id": "d8-e04",
+      "tipo": "clasificar",
+      "concepto": "d8-diagnostico-capas",
+      "dificultad": 3,
+      "enunciado": "Repartes el `PedidoController` y el `PedidoService` del monolito. Con la estructura de paquetes del curso, ¿en qué paquete acaba cada cosa tras migrar?",
+      "categorias": [
+        { "id": "dom", "nombre": "domain" },
+        { "id": "app", "nombre": "application" },
+        { "id": "inf", "nombre": "infrastructure" }
+      ],
+      "items": [
+        { "texto": "El descuento del 10 % en noviembre con más de 3 líneas", "categoria": "dom", "porque": "Es una regla de negocio: va al servicio de dominio `CalculadoraDePrecios`." },
+        { "texto": "La comprobación «solo se confirma un pedido en `BORRADOR` y con líneas»", "categoria": "dom", "porque": "Es una invariante del agregado: vive en `Pedido.confirmar()`, no en el servicio." },
+        { "texto": "El cálculo del total sumando los subtotales de las líneas", "categoria": "dom", "porque": "`Pedido.total()` y `LineaPedido.subtotal()`: el agregado sabe cuánto vale." },
+        { "texto": "La secuencia cobrar, guardar el pedido como pagado y notificar", "categoria": "app", "porque": "Orquestar pasos es el trabajo de `ConfirmarPedidoService`." },
+        { "texto": "El contrato «necesito cobrar un importe con un token»", "categoria": "app", "porque": "Es el puerto de salida `PasarelaDePago`: en el curso los puertos los define la aplicación y viven en `application.port.out`." },
+        { "texto": "La llamada HTTP a `/charges` con la cabecera `X-Api-Key`", "categoria": "inf", "porque": "Detalle del proveedor: `StripeLikePasarelaAdapter`." },
+        { "texto": "La plantilla HTML del email de confirmación", "categoria": "inf", "porque": "Es presentación de un canal concreto: vive junto a `EmailNotificadorAdapter`." },
+        { "texto": "Traducir «pedido no encontrado» al código HTTP 404", "categoria": "inf", "porque": "Convertir excepciones de dominio en respuestas HTTP es cosa de `PedidoExceptionHandler`, en el adaptador web." }
+      ],
+      "explicacion": "Para repartir un servicio de 300 líneas, pregunta a cada trozo qué es. ¿Una regla del negocio? Al dominio. ¿Una secuencia de pasos o un contrato que el caso de uso necesita? A aplicación. ¿Un detalle de HTTP, SQL, SMTP o JSON? A un adaptador de infraestructura."
+    },
+    {
+      "id": "d8-e05",
+      "tipo": "ordenar",
+      "concepto": "d8-plan-por-fases",
+      "dificultad": 1,
+      "enunciado": "Ordena las fases de la migración del monolito de pedidos al hexágono.",
+      "pasos": [
+        "Red de seguridad: tests de caracterización (golden master) sobre el API",
+        "Extraer el dominio puro: `Pedido` rico y value objects, con sus tests",
+        "Definir los puertos y poner el de entrada delante del servicio legacy",
+        "Mover la lógica a los servicios de aplicación (`ConfirmarPedidoService`)",
+        "Escribir los adaptadores: persistencia, pago, email y web",
+        "Cablear en `BeanConfiguration`, conmutar y borrar el código viejo"
+      ],
+      "explicacion": "Primero la red, después el centro (dominio), luego los contratos (puertos), la orquestación, los bordes (adaptadores) y, por último, conmutar y retirar. Cada paso son uno o varios commits en verde y el golden master se ejecuta en todas las fases."
+    },
+    {
+      "id": "d8-e06",
+      "tipo": "huecos",
+      "concepto": "d8-plan-por-fases",
+      "dificultad": 2,
+      "enunciado": "Cada fase de la migración existe para eliminar un riesgo concreto. Completa la tabla.",
+      "codigo": "Fase 0 - golden master ............... evita {{1}}\nFase 1 - dominio rico ................ evita {{2}}\nFase 2 - puertos, con el legacy detrás evita {{3}}\nFase 3 - casos de uso ................ evita {{4}}\nFase 4 - adaptadores ................. evita el acoplamiento a JPA/HTTP/SMTP\nFase 5 - conmutar y retirar .......... evita {{5}}",
+      "huecos": {
+        "1": { "correcta": "romper algo sin enterarse", "distractores": ["las reglas de negocio dispersas", "dos caminos vivos para lo mismo", "las transacciones largas"], "porque": "La red de seguridad avisa cuando un cambio altera el comportamiento del API." },
+        "2": { "correcta": "las reglas de negocio dispersas", "distractores": ["el big bang", "las transacciones largas", "romper algo sin enterarse"], "porque": "Las invariantes se concentran en `Pedido` en vez de repartirse entre controlador y servicio." },
+        "3": { "correcta": "el big bang", "distractores": ["las reglas de negocio dispersas", "el cobro sin pedido", "las transacciones largas"], "porque": "Con el puerto delante del código viejo (Branch by Abstraction), lo nuevo puede llegar pieza a pieza." },
+        "4": { "correcta": "las transacciones largas y el cobro sin pedido", "distractores": ["el big bang", "dos caminos vivos para lo mismo", "romper algo sin enterarse"], "porque": "El caso de uso reordena: cobro fuera de la transacción, transacción corta y compensación." },
+        "5": { "correcta": "dos caminos vivos para lo mismo", "distractores": ["las reglas de negocio dispersas", "las transacciones largas", "romper algo sin enterarse"], "porque": "Si el legacy no se borra, cada bug hay que arreglarlo en dos sitios." }
+      },
+      "explicacion": "Red contra romper sin enterarse; dominio contra reglas dispersas; puertos con Branch by Abstraction contra el big bang; casos de uso contra transacciones largas y cobro sin pedido; adaptadores (fase 4) contra el acoplamiento a JPA, HTTP y SMTP; y la retirada contra los dos caminos vivos."
+    },
+    {
+      "id": "d8-e07",
+      "tipo": "vf",
+      "concepto": "d8-plan-por-fases",
+      "dificultad": 2,
+      "afirmacion": "Al terminar la fase 1 (extraer `Pedido` rico y sus value objects, con tests unitarios), el API del monolito ya aplica las nuevas invariantes del dominio.",
+      "respuesta": false,
+      "explicacion": "En la fase 1 solo se añade código: todavía nadie usa `Pedido`, así que el comportamiento del API no cambia y el golden master sigue en verde. Las invariantes empiezan a ejecutarse cuando el caso de uso nuevo se pone detrás del puerto, en las fases siguientes."
+    },
+    {
+      "id": "d8-e08",
+      "tipo": "vf",
+      "concepto": "d8-strangler-branch",
+      "dificultad": 1,
+      "afirmacion": "Aplicar Strangler Fig no obliga a migrar todo el monolito: reembolsos e informes pueden seguir en el código viejo durante meses mientras «confirmar» ya lo atiende el hexágono.",
+      "respuesta": true,
+      "explicacion": "Strangler Fig desvía funcionalidad poco a poco (aquí, endpoint a endpoint), y lo viejo y lo nuevo conviven. Lo que sí hay que borrar es el código viejo de lo que ya se ha migrado: lo que no vale es dejar dos caminos vivos para lo mismo."
+    },
+    {
+      "id": "d8-e09",
+      "tipo": "ordenar",
+      "concepto": "d8-strangler-branch",
+      "dificultad": 2,
+      "enunciado": "Ordena los pasos de Branch by Abstraction aplicados a «confirmar pedido».",
+      "pasos": [
+        "Crear el puerto `ConfirmarPedidoUseCase` con `LegacyConfirmarPedidoAdapter`, que delega en el servicio viejo",
+        "Hacer que el controlador llame al puerto en lugar de al `PedidoService`",
+        "Con el controlador ya hablando con el puerto, escribir `ConfirmarPedidoService`, la implementación nueva",
+        "Conmutar con el flag `pedidos.confirmacion.motor` y verificar con el golden master",
+        "Borrar el adaptador legacy, el flag y `PedidoService.confirmarYCobrar`"
+      ],
+      "explicacion": "Abstracción delante de lo viejo, clientes hacia la abstracción, implementación nueva detrás, conmutar y borrar. La abstracción es un puerto: el que se crea para migrar es el mismo que se queda para siempre."
+    },
+    {
+      "id": "d8-e10",
+      "tipo": "huecos",
+      "concepto": "d8-strangler-branch",
+      "dificultad": 2,
+      "enunciado": "Completa el primer adaptador que se escribe en la migración: el que pone el puerto delante del código viejo.",
+      "codigo": "/** Implementación TEMPORAL: delega en el servicio heredado. */\npublic class LegacyConfirmarPedidoAdapter implements {{1}} {\n\n    private final {{2}} legacy;\n    private final PedidoJpaRepository jpa;\n\n    @Override\n    public void ejecutar(ConfirmarPedidoCommand comando) {\n        PedidoEntity entidad = jpa.findById(comando.pedidoId().valor())\n            .orElseThrow(() -> new {{3}}(comando.pedidoId()));\n        legacy.confirmarYCobrar(entidad, comando.tokenTarjeta());\n    }\n}",
+      "huecos": {
+        "1": { "correcta": "ConfirmarPedidoUseCase", "distractores": ["PedidoRepository", "PedidoService", "ConfirmarPedidoService"], "porque": "La abstracción de Branch by Abstraction es el puerto de entrada; su primera implementación envuelve el código viejo." },
+        "2": { "correcta": "PedidoService", "distractores": ["ConfirmarPedidoService", "ConfirmarPedidoUseCase", "PedidoController"], "porque": "Delega en el servicio heredado tal cual: todavía no existe lógica nueva." },
+        "3": { "correcta": "PedidoNoEncontradoException", "distractores": ["RuntimeException", "ResponseStatusException", "NoSuchElementException"], "porque": "Detrás de un puerto se habla con excepciones de dominio, no genéricas ni de HTTP." }
+      },
+      "explicacion": "El primer adaptador de la migración es el propio código viejo detrás del puerto. Así el controlador ya depende de `ConfirmarPedidoUseCase` y, cuando llegue `ConfirmarPedidoService`, cambiar de implementación será cuestión de cableado."
+    },
+    {
+      "id": "d8-e11",
+      "tipo": "test",
+      "concepto": "d8-strangler-branch",
+      "dificultad": 3,
+      "pregunta": "La confirmación lleva tres semanas estable con el motor hexagonal. Alguien propone conservar para siempre `LegacyConfirmarPedidoAdapter` y el flag `pedidos.confirmacion.motor` «por si hay que volver». ¿Qué respondes?",
+      "opciones": [
+        { "texto": "Se borran: dos caminos vivos son peor que el monolito original", "correcta": true, "porque": "Cada bug habría que arreglarlo en dos sitios y nadie sabría cuál es el bueno. La retirada es parte de la migración, no un extra." },
+        { "texto": "Se mantienen: poder volver atrás sin desplegar es la ventaja del flag", "porque": "Esa ventaja vale durante la conmutación. Una vez estable, el camino legacy solo acumula código que nadie ejecuta ni mantiene de verdad." },
+        { "texto": "Se borra el flag, pero el adaptador legacy se queda como documentación", "porque": "El código legacy migrado se borra, no se comenta ni se conserva: para la historia ya están git y el ADR." },
+        { "texto": "Se mantienen hasta migrar también reembolsos e informes", "porque": "Strangler Fig no exige migrar todo: esas partes pueden quedarse en el monolito sin que eso obligue a conservar el camino viejo de confirmar." }
+      ],
+      "explicacion": "El flag sirve para conmutar con seguridad, no para vivir con él. Una vez estable (días o semanas), se borran el adaptador legacy, el condicional y el método viejo. Una migración que deja dos caminos vivos es peor que no haber migrado."
+    },
+    {
+      "id": "d8-e12",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-golden-master",
+      "dificultad": 1,
+      "pregunta": "¿Qué comprueba un test de caracterización (golden master) escrito sobre el API de un sistema heredado?",
+      "opciones": [
+        { "texto": "Que el sistema sigue comportándose igual que antes", "correcta": true, "porque": "Fotografía el comportamiento real: si hoy un id inexistente devuelve 200 vacío, el test lo fija. Su trabajo es avisar de que algo ha cambiado." },
+        { "texto": "Que el sistema cumple los requisitos que el negocio pidió en su día", "porque": "Eso sería un test de aceptación. El de caracterización no juzga: puede fijar incluso un bug, y por eso los descubre." },
+        { "texto": "Que las clases respetan la regla de dependencias", "porque": "Eso lo hacen las fitness functions con ArchUnit. El golden master mira el comportamiento desde fuera, no la estructura." },
+        { "texto": "Que cada regla de negocio tiene su test unitario", "porque": "Trabaja desde fuera, por el API, sin conocer las reglas una a una; los unitarios llegan después, con el dominio." }
+      ],
+      "explicacion": "Un test de caracterización describe lo que el sistema hace, no lo que debería hacer. Es la red que permite refactorizar: si un caso feliz cambia durante un refactor, el refactor está mal. Y de paso revela comportamientos que nadie conocía."
+    },
+    {
+      "id": "d8-e13",
+      "tipo": "ordenar",
+      "concepto": "d8-golden-master",
+      "dificultad": 2,
+      "enunciado": "Ordena los pasos para poner la red de seguridad antes de refactorizar el monolito.",
+      "pasos": [
+        "Introducir un `Clock` como costura para que el descuento de noviembre no dependa del día real",
+        "Escribir la suite que lanza peticiones al API, con ese reloj fijado en marzo y la pasarela simulada con WireMock",
+        "Ejecutarla por primera vez: falla a propósito y crea los ficheros golden",
+        "Revisar a mano los ficheros generados y subirlos al repositorio",
+        "Empezar a refactorizar, ejecutando la suite en cada paso"
+      ],
+      "explicacion": "El único cambio de código sin red es el que crea la red: la costura del reloj, sin aprovechar para limpiar nada más. Después se fotografía el comportamiento, se revisa la foto y solo entonces se refactoriza."
+    },
+    {
+      "id": "d8-e14",
+      "tipo": "multi",
+      "concepto": "d8-golden-master",
+      "dificultad": 3,
+      "pregunta": "Durante la migración de pedidos fallan varios ficheros del golden master. ¿En cuáles es correcto actualizar el fichero (en un commit propio que explica el cambio) en lugar de corregir el código?",
+      "opciones": [
+        { "texto": "`GET` de un id inexistente: antes 200 (correcto) con cuerpo vacío, ahora 404 (no encontrado)", "correcta": true, "porque": "Cambio deliberado y documentado: el comportamiento del legacy era un defecto del API." },
+        { "texto": "Confirmar con pago rechazado: antes 500 (error interno) con el texto de la excepción, ahora 402 (pago rechazado)", "correcta": true, "porque": "Los errores pasan de 500 genéricos a códigos correctos: es el único cambio de contrato que se permite." },
+        { "texto": "Cancelar un pedido `ENVIADO`: antes 200 y lo cancelaba, ahora 409 (conflicto con el estado)", "correcta": true, "porque": "Era un bug de negocio: la invariante de `Pedido.cancelar()` lo impide, y el cambio queda documentado." },
+        { "texto": "Crear pedido (caso feliz): el campo `clienteEmail` sale ahora como `emailContacto`", "porque": "El contrato de los casos de éxito no cambia: `PedidoResponse` mantiene los nombres del JSON legacy aunque el dominio use otro nombre." },
+        { "texto": "Confirmar pedido (caso feliz): el JSON ya no incluye `referenciaPago`", "porque": "Un caso feliz que falla durante un refactor indica que el refactor está mal: se corrige el código, no el fichero." },
+        { "texto": "Consultar el pedido tras un pago rechazado: antes seguía en `BORRADOR`, ahora sale `CONFIRMADO`", "porque": "No es un formato de error, es el estado guardado: debe seguir intacto, porque si el pago se rechaza no se persiste nada. Que cambie indica que se ha guardado antes de cobrar." }
+      ],
+      "explicacion": "Los casos felices se mantienen idénticos; solo cambian a propósito los errores (404, 402, 409). Cada cambio deliberado va en su propio commit, con su golden actualizado y la referencia al ADR. Regenerar ficheros «porque fallan» es tirar la red."
+    },
+    {
+      "id": "d8-e15",
+      "tema": "regla-en-el-agregado",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-dominio-rico",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "En una arquitectura hexagonal con dominio rico, ¿dónde debe estar la regla «un pedido enviado no se puede cancelar»?",
+      "opciones": [
+        { "texto": "En el método `cancelar()` del propio agregado `Pedido`", "correcta": true, "porque": "El agregado protege sus invariantes: valida y lanza una excepción de dominio sin cambiar el estado. Así la regla se cumple entre por donde entre la petición." },
+        { "texto": "En `CancelarPedidoService`, antes de guardar el pedido", "porque": "El caso de uso orquesta (buscar, llamar al dominio, guardar); si la regla vive ahí, otro caso de uso puede saltársela." },
+        { "texto": "En `PedidoController`, devolviendo un 409 si el estado es `ENVIADO`", "porque": "Así estaba en el legacy: la regla quedaba atada a HTTP y no se aplicaba desde Kafka ni desde un batch." },
+        { "texto": "En `PedidoPersistenceAdapter`, rechazando el guardado", "porque": "Un adaptador solo traduce y persiste; un `if` de negocio ahí se ha escapado del hexágono." }
+      ],
+      "explicacion": "Las reglas viven en el agregado: `Pedido.cancelar()` comprueba el estado y lanza `TransicionDeEstadoInvalidaException`. El caso de uso solo lo llama y el adaptador web traduce la excepción a un 409."
+    },
+    {
+      "id": "d8-e16",
+      "tipo": "clasificar",
+      "concepto": "d8-dominio-rico",
+      "dificultad": 1,
+      "enClase": true,
+      "enunciado": "Clasifica cada pieza del dominio de pedidos según el tipo de bloque que es.",
+      "categorias": [
+        { "id": "agr", "nombre": "Agregado (identidad propia)" },
+        { "id": "vo", "nombre": "Value object" },
+        { "id": "srv", "nombre": "Servicio de dominio" },
+        { "id": "evt", "nombre": "Evento de dominio" }
+      ],
+      "items": [
+        { "texto": "`Pedido`", "categoria": "agr", "porque": "Tiene identidad (`PedidoId`), ciclo de vida y protege sus invariantes y sus líneas." },
+        { "texto": "`Dinero`", "categoria": "vo", "porque": "Inmutable, validado en el constructor e igual por valor: un `record`." },
+        { "texto": "`Cantidad`", "categoria": "vo", "porque": "Un entero que no puede ser cero ni negativo: la validación va en el `record`." },
+        { "texto": "`PedidoId`", "categoria": "vo", "porque": "Un id tipado: evita confundir el id de un pedido con el de un cliente." },
+        { "texto": "`Email`", "categoria": "vo", "porque": "Se valida al construirse y dos emails con el mismo valor son el mismo email." },
+        { "texto": "`CalculadoraDePrecios`", "categoria": "srv", "porque": "Una regla de negocio (el descuento de noviembre) en una clase sin identidad ni estado: recibe el pedido y la fecha y calcula." },
+        { "texto": "`PedidoPagado`", "categoria": "evt", "porque": "Un hecho ya ocurrido, en pasado, que el agregado acumula y la aplicación publica." },
+        { "texto": "`PedidoCancelado`", "categoria": "evt", "porque": "Nace dentro de `Pedido.cancelar()` cuando la transición es válida." }
+      ],
+      "explicacion": "Agregado: identidad y métodos de negocio. Value object: inmutable e igual por valor, ideal como `record`. Servicio de dominio: una regla que no encaja en un solo objeto. Evento: un hecho en pasado que nace dentro del agregado."
+    },
+    {
+      "id": "d8-e17",
+      "tipo": "cazar",
+      "concepto": "d8-dominio-rico",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Alguien ha «simplificado» el agregado `Pedido`. Marca las cuatro líneas que no deberían estar en el dominio.",
+      "contexto": "domain/model/Pedido.java",
+      "codigo": "package com.curso.pedidos.domain.model;\n\nimport jakarta.persistence.Entity;\nimport java.time.Instant;\nimport java.util.List;\n\n@Entity\npublic class Pedido {\n\n    private PedidoId id;\n    private EstadoPedido estado;\n    private List<LineaPedido> lineas;\n    private List<EventoDeDominio> eventos;\n\n    public void setEstado(EstadoPedido estado) { this.estado = estado; }\n\n    public void confirmar() {\n        if (estado != EstadoPedido.BORRADOR) {\n            throw new TransicionDeEstadoInvalidaException(\n                    estado, \"confirmar\");\n        }\n        estado = EstadoPedido.CONFIRMADO;\n        eventos.add(new PedidoConfirmado(id, Instant.now()));\n    }\n}",
+      "culpables": [
+        { "linea": 3, "porque": "El dominio no importa JPA: es Java puro. Con este import, el modelo de negocio depende de la tecnología de persistencia." },
+        { "linea": 7, "porque": "`@Entity` convierte el agregado en una tabla: el día que cambie una columna, cambiará el dominio. La entidad JPA es `PedidoJpaEntity`, en infraestructura." },
+        { "linea": 15, "porque": "Un setter público permite saltarse las invariantes: cualquiera puede poner `CANCELADO` a un pedido enviado. El estado solo cambia con métodos de negocio." },
+        { "linea": 23, "porque": "El dominio no lee el reloj: `Instant.now()` lo hace no determinista. El instante entra como parámetro (`confirmar(Instant ahora)`)." }
+      ],
+      "explicacion": "Dominio puro: sin imports de frameworks, sin setters públicos y sin leer el reloj. El tipo `Instant` sí puede usarse (es del JDK); lo que no puede es llamar a `Instant.now()`. Todo esto lo vigila ArchUnit."
+    },
+    {
+      "id": "d8-e18",
+      "tema": "reconstituir-al-leer",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-dominio-rico",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "El agregado `Pedido` tiene dos factorías estáticas: `crear(...)` y `reconstituir(...)`. ¿Cuál debe usar el mapper de persistencia al leer de la base de datos un pedido `PAGADO`, y por qué?",
+      "opciones": [
+        { "texto": "`reconstituir`: rehidrata el estado sin validar transiciones ni emitir eventos", "correcta": true, "porque": "Leer de la BD no es un hecho de negocio nuevo: el pedido ya se confirmó y se pagó en su día; solo hay que devolverlo a memoria tal como estaba." },
+        { "texto": "`crear`, y después `confirmar()` y `marcarComoPagado()` hasta llegar al estado guardado", "porque": "Volvería a ejecutar las transiciones y a emitir `PedidoConfirmado` y `PedidoPagado` cada vez que se lee el pedido, y con un id nuevo." },
+        { "texto": "`crear`, porque es la única que garantiza que se cumplen las invariantes", "porque": "`crear` es para pedidos nuevos: nacen siempre en `BORRADOR`, sin líneas y con un id recién generado." },
+        { "texto": "Ninguna: el mapper usa un constructor vacío y setters, como hace JPA", "porque": "Obligaría a abrir setters públicos en el agregado y rompería sus invariantes; los setters se quedan en `PedidoJpaEntity`." }
+      ],
+      "explicacion": "Crear y rehidratar son cosas distintas. La factoría de creación aplica las reglas de nacimiento (estado `BORRADOR`, id nuevo); la de reconstitución solo devuelve a memoria lo que ya ocurrió. Por eso el adaptador de persistencia usa `Pedido.reconstituir`."
+    },
+    {
+      "id": "d8-e19",
+      "tipo": "clasificar",
+      "concepto": "d8-puertos",
+      "dificultad": 1,
+      "enClase": true,
+      "enunciado": "¿Puerto de entrada o puerto de salida? Clasifica cada interfaz de `application.port`.",
+      "categorias": [
+        { "id": "in", "nombre": "Puerto de entrada (port.in)" },
+        { "id": "out", "nombre": "Puerto de salida (port.out)" }
+      ],
+      "items": [
+        { "texto": "`ConfirmarPedidoUseCase`: lo invoca quien quiere confirmar un pedido", "categoria": "in", "porque": "Es lo que la aplicación ofrece: lo implementa un servicio y lo llama un adaptador de entrada." },
+        { "texto": "`CrearPedidoUseCase`: lo invoca el controlador para crear un pedido", "categoria": "in", "porque": "Un caso de uso que alguien de fuera pide ejecutar." },
+        { "texto": "`ConsultarPedidoQuery`: lo invoca quien quiere ver un pedido", "categoria": "in", "porque": "Las consultas también entran por un puerto: lo llama el adaptador web." },
+        { "texto": "`PedidoRepository`: el caso de uso lo llama para guardar y recuperar pedidos", "categoria": "out", "porque": "La aplicación necesita guardar y buscar pedidos; lo implementa `PedidoPersistenceAdapter`." },
+        { "texto": "`PasarelaDePago`: el caso de uso la llama para cobrar", "categoria": "out", "porque": "La aplicación necesita cobrar; lo implementa el adaptador del proveedor." },
+        { "texto": "`NotificadorPedidos`: el caso de uso lo llama para avisar al cliente", "categoria": "out", "porque": "La aplicación necesita avisar al cliente; lo implementa `EmailNotificadorAdapter`." },
+        { "texto": "`UnidadDeTrabajo`: el caso de uso la llama para abrir y cerrar la transacción", "categoria": "out", "porque": "La aplicación necesita un límite transaccional y se lo pide a infraestructura: lo implementa `SpringUnidadDeTrabajoAdapter`." },
+        { "texto": "`PublicadorDeEventos`: el caso de uso lo llama para anunciar lo que pasó", "categoria": "out", "porque": "La aplicación necesita difundir eventos; detrás puede haber eventos de Spring o Kafka." },
+        { "texto": "`CatalogoProductos`: el caso de uso lo llama para pedir el precio de un producto", "categoria": "out", "porque": "La aplicación necesita precios y stock; lo implementa un adaptador de persistencia." }
+      ],
+      "explicacion": "Puerto de entrada: lo que la aplicación ofrece; lo implementa un servicio de aplicación y lo llama un adaptador de entrada. Puerto de salida: lo que la aplicación necesita de fuera; lo define la aplicación y lo implementa un adaptador de salida."
+    },
+    {
+      "id": "d8-e20",
+      "tipo": "dependencia",
+      "concepto": "d8-puertos",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": { "zona": "adaptador-out", "nombre": "PedidoPersistenceAdapter" },
+      "relacion": "implementa",
+      "destino": { "zona": "puerto-out", "nombre": "PedidoRepository" },
+      "permitida": true,
+      "explicacion": "El adaptador de salida depende del puerto que implementa, y el puerto vive en `application`. Esa es la inversión de dependencias: la interfaz es de quien la necesita (el caso de uso), no de quien la implementa."
+    },
+    {
+      "id": "d8-e21",
+      "tipo": "cazar",
+      "concepto": "d8-puertos",
+      "dificultad": 2,
+      "enunciado": "Este puerto de salida ha dejado entrar la infraestructura. Marca las cuatro líneas que no deberían estar en un puerto.",
+      "contexto": "application/port/out/PedidoRepository.java",
+      "codigo": "package com.curso.pedidos.application.port.out;\n\nimport com.curso.pedidos.domain.model.Pedido;\nimport com.curso.pedidos.domain.model.PedidoId;\nimport com.curso.pedidos.infrastructure.adapter.out.persistence.*;\nimport org.springframework.data.domain.Pageable;\nimport java.util.List;\nimport java.util.Optional;\n\npublic interface PedidoRepository {\n\n    void guardar(Pedido pedido);\n\n    Optional<Pedido> buscarPorId(PedidoId id);\n\n    PedidoJpaEntity guardarEntidad(PedidoJpaEntity entidad);\n\n    List<Pedido> findAllByEstadoOrderByCreadoEnDesc(String e, Pageable p);\n}",
+      "culpables": [
+        { "linea": 5, "porque": "`application` no puede importar nada de `infrastructure`: la dependencia apunta hacia dentro, nunca hacia los adaptadores." },
+        { "linea": 6, "porque": "Un tipo de Spring Data en un puerto: `application` deja de ser independiente del framework." },
+        { "linea": 16, "porque": "Una entidad JPA en la firma del puerto: el caso de uso acabaría manejando el modelo de persistencia en lugar de `Pedido`." },
+        { "linea": 18, "porque": "Copia de un método de `JpaRepository`, con `Pageable` y el estado como `String`: el puerto debe ofrecer lo que el caso de uso necesita, en lenguaje de negocio." }
+      ],
+      "explicacion": "En la firma de un puerto solo caben tipos del dominio, records del propio puerto y tipos del JDK (`Optional`, `List`). Si aparecen entidades JPA, `Pageable` o nombres de métodos al estilo Spring Data, el puerto ya no describe una necesidad del negocio: describe una tecnología."
+    },
+    {
+      "id": "d8-e22",
+      "tipo": "test",
+      "concepto": "d8-puertos",
+      "dificultad": 3,
+      "pregunta": "Un equipo decide anotar `ConfirmarPedidoService` con `@Transactional` en lugar de usar el puerto `UnidadDeTrabajo` de la solución de referencia. ¿Qué tiene que cumplir para que la decisión sea defendible?",
+      "opciones": [
+        { "texto": "Sacar el cobro HTTP del tramo transaccional y dejar la decisión escrita, con su porqué", "correcta": true, "porque": "Es la alternativa pragmática: se acepta Spring en `application` a sabiendas, se documenta, se relaja la regla de ArchUnit solo para esa anotación y se sigue cuidando que nada externo quede dentro de la transacción." },
+        { "texto": "Anotar también el agregado `Pedido`, para que sus cambios de estado sean atómicos", "porque": "Metería Spring en el dominio, que es Java puro. El límite transaccional lo marca la capa de aplicación, nunca el agregado." },
+        { "texto": "Nada más: Spring ya deja las llamadas HTTP fuera de la transacción de base de datos", "porque": "No lo hace: todo lo que ocurre dentro del método anotado queda dentro de la transacción. Ese fue justo el incidente del legacy." },
+        { "texto": "No tiene arreglo: con una anotación de Spring en `application` deja de ser un hexágono", "porque": "El material no lo prohíbe: lo presenta como alternativa válida. Lo que no vale es tomarla sin saberlo o sin dejarla escrita." }
+      ],
+      "explicacion": "Las dos opciones son defendibles. Con el puerto `UnidadDeTrabajo`, `application` no importa Spring y los límites de la transacción son explícitos, a cambio de un puerto más. Con `@Transactional` hay menos piezas, pero aceptas esa dependencia: lo escribes en un ADR, relajas la regla de ArchUnit solo para esa anotación y sigues cuidando que el cobro HTTP quede fuera de la transacción."
+    },
+    {
+      "id": "d8-e23",
+      "tipo": "dependencia",
+      "concepto": "d8-caso-de-uso",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": { "zona": "servicio", "nombre": "ConfirmarPedidoService" },
+      "relacion": "inyecta",
+      "destino": { "zona": "adaptador-out", "nombre": "PedidoJpaRepository" },
+      "permitida": false,
+      "explicacion": "Un caso de uso depende de abstracciones: recibe el puerto `PedidoRepository`, no el repositorio de Spring Data. `PedidoJpaRepository` es un detalle del adaptador de persistencia; si el servicio lo conoce, vuelve a depender de la base de datos."
+    },
+    {
+      "id": "d8-e24",
+      "tipo": "dependencia",
+      "concepto": "d8-caso-de-uso",
+      "dificultad": 1,
+      "origen": { "zona": "config", "nombre": "BeanConfiguration" },
+      "relacion": "importa",
+      "destino": { "zona": "servicio", "nombre": "ConfirmarPedidoService" },
+      "permitida": true,
+      "explicacion": "`BeanConfiguration` es el punto de cableado: el único sitio donde se hace `new ConfirmarPedidoService(...)` y se le pasan los adaptadores como puertos. Por eso puede conocer todas las piezas; el resto solo conoce interfaces."
+    },
+    {
+      "id": "d8-e25",
+      "tipo": "huecos",
+      "concepto": "d8-caso-de-uso",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Completa el caso de uso que cancela un pedido.",
+      "codigo": "public class CancelarPedidoService implements {{1}} {\n\n    private final {{2}} pedidos;\n    private final PublicadorDeEventos publicador;\n    private final UnidadDeTrabajo unidadDeTrabajo;\n    private final Clock clock;\n\n    @Override\n    public void ejecutar(PedidoId pedidoId) {\n        unidadDeTrabajo.ejecutar(() -> {\n            Pedido pedido = pedidos.buscarPorId(pedidoId)\n                .orElseThrow(() -> new PedidoNoEncontradoException(pedidoId));\n            {{3}};\n            pedidos.guardar(pedido);\n            publicador.publicar(pedido.extraerEventos());\n        });\n    }\n}",
+      "huecos": {
+        "1": { "correcta": "CancelarPedidoUseCase", "distractores": ["PedidoRepository", "CancelarPedidoCommand", "UnidadDeTrabajo"], "porque": "El servicio implementa su puerto de entrada, que es lo único que conoce el controlador." },
+        "2": { "correcta": "PedidoRepository", "distractores": ["PedidoJpaRepository", "PedidoPersistenceAdapter", "EntityManager"], "porque": "Se inyecta el puerto de salida, nunca el adaptador ni Spring Data." },
+        "3": { "correcta": "pedido.cancelar(clock.instant())", "distractores": ["pedido.setEstado(EstadoPedido.CANCELADO)", "if (pedido.estado() != ENVIADO) pedido.setEstado(CANCELADO)", "pedidos.cancelar(pedidoId)"], "porque": "El caso de uso llama al método de negocio; la comprobación del estado vive dentro de `Pedido`." }
+      },
+      "explicacion": "Un caso de uso sencillo repite siempre la misma coreografía: buscar por el puerto, llamar a un método de negocio del agregado, guardar y publicar los eventos. Ni reglas ni tecnología."
+    },
+    {
+      "id": "d8-e26",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-caso-de-uso",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "Revisas `ConfirmarPedidoService`, un servicio de aplicación de un hexágono. ¿Cuál de estas líneas NO debería estar ahí?",
+      "opciones": [
+        { "texto": "`if (pedido.lineas().isEmpty()) throw new PedidoException(\"Pedido vacío\");`", "correcta": true, "porque": "Es una invariante del agregado: debe estar dentro de `Pedido.confirmar()`. Si la regla vive en el servicio, otro caso de uso puede confirmar un pedido vacío." },
+        { "texto": "`Pedido pedido = pedidos.buscarPorId(comando.pedidoId()).orElseThrow(...);`", "porque": "Cargar el agregado a través del puerto de salida es justo el trabajo de orquestación del caso de uso." },
+        { "texto": "`pedido.confirmar(clock.instant());`", "porque": "Delegar en el método de negocio del agregado es lo correcto; el servicio solo le pasa el instante que obtiene del `Clock`." },
+        { "texto": "`publicador.publicar(pedido.extraerEventos());`", "porque": "Publicar por un puerto de salida los eventos que acumuló el agregado es orquestación." }
+      ],
+      "explicacion": "El caso de uso orquesta: busca, llama al dominio, guarda y publica. Las reglas de negocio (qué estados permiten confirmar, que el pedido no esté vacío) pertenecen al agregado. Un servicio lleno de `if` sobre el estado de `Pedido` es síntoma de modelo anémico."
+    },
+    {
+      "id": "d8-e27",
+      "tipo": "cazar",
+      "concepto": "d8-caso-de-uso",
+      "dificultad": 3,
+      "enClase": true,
+      "enunciado": "Este servicio de aplicación cancela pedidos, pero rompe el hexágono en cuatro líneas. Márcalas.",
+      "contexto": "application/service/CancelarPedidoService.java",
+      "codigo": "package com.curso.pedidos.application.service;\n\npublic class CancelarPedidoService implements CancelarPedidoUseCase {\n\n    @Autowired private PedidoRepository pedidos;\n    private final PublicadorDeEventos publicador;\n    private final Clock clock;\n\n    public CancelarPedidoService(PublicadorDeEventos publicador,\n                                 Clock clock) {\n        this.publicador = publicador;\n        this.clock = clock;\n    }\n\n    @Override\n    public void ejecutar(PedidoId pedidoId) {\n        Pedido pedido = pedidos.buscarPorId(pedidoId)\n            .orElseThrow(() -> new PedidoNoEncontradoException(pedidoId));\n        if (pedido.estado() == EstadoPedido.ENVIADO) {\n            throw new ResponseStatusException(HttpStatus.CONFLICT);\n        }\n        pedido.cancelar(clock.instant());\n        pedidos.guardar(pedido);\n        new EmailNotificadorAdapter().notificarCancelacion(pedido);\n        publicador.publicar(pedido.extraerEventos());\n    }\n}",
+      "culpables": [
+        { "linea": 5, "porque": "Inyección por campo con una anotación de Spring en `application`: el servicio ya no se puede instanciar con un simple `new` en un test. Las dependencias entran por constructor." },
+        { "linea": 19, "porque": "Regla de negocio en el servicio: que un enviado no se cancela ya lo protege `Pedido.cancelar()`. Duplicarla aquí es el camino al modelo anémico." },
+        { "linea": 20, "porque": "Una excepción de Spring Web con un código HTTP dentro de `application`: el caso de uso no sabe que existe HTTP. Se lanza una excepción de dominio y el adaptador web la traduce." },
+        { "linea": 24, "porque": "`new` de un adaptador de infraestructura: `application` pasa a depender de `infrastructure` y el servicio queda atado al email. Debe recibir un puerto de salida (`NotificadorPedidos`) por constructor." }
+      ],
+      "explicacion": "Un servicio de aplicación recibe todas sus dependencias por constructor y como puertos, no hace `new` de adaptadores, no conoce HTTP y no repite reglas que ya protege el agregado: `pedido.cancelar()` lanza la excepción de dominio y el adaptador web la convierte en un 409."
+    },
+    {
+      "id": "d8-e28",
+      "tema": "cobro-dentro-de-la-transaccion",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-transaccion-corta",
+      "dificultad": 1,
+      "enClase": true,
+      "pregunta": "Un servicio anotado con `@Transactional` llama por HTTP a la pasarela de pago en mitad del método y después guarda el pedido. ¿Cuál es el riesgo principal?",
+      "opciones": [
+        { "texto": "Si el guardado falla y hay rollback, el cobro ya está hecho", "correcta": true, "porque": "El rollback deshace lo escrito en la BD, pero no una llamada HTTP que ya salió: queda un cliente cobrado sin pedido pagado. Además, la conexión de BD sigue retenida mientras responde la pasarela." },
+        { "texto": "La pasarela puede rechazar la petición por llegar dentro de una transacción", "porque": "La pasarela no sabe nada de la transacción local: el problema está en nuestro lado, no en el suyo." },
+        { "texto": "Spring no permite usar clientes HTTP dentro de métodos transaccionales", "porque": "Lo permite sin avisar, y por eso el error es tan habitual: nada falla hasta que hay un rollback o un proveedor lento." },
+        { "texto": "El cobro se repite cada vez que la transacción se reintenta sola", "porque": "Spring no reintenta las transacciones por su cuenta; el riesgo real es el contrario: un cobro que no se puede deshacer." }
+      ],
+      "explicacion": "Una transacción de BD solo protege la BD. Los efectos externos (HTTP, SMTP, Kafka) van fuera: antes, con compensación si lo de después falla, o después del commit. Dentro, además, alargan la transacción y retienen la conexión."
+    },
+    {
+      "id": "d8-e29",
+      "tipo": "ordenar",
+      "concepto": "d8-transaccion-corta",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Ordena lo que hace `ConfirmarPedidoService` al confirmar y cobrar un pedido.",
+      "pasos": [
+        "Cargar el pedido por el puerto `PedidoRepository`",
+        "Llamar a `pedido.confirmar(...)` y comprobar que hay stock, sin transacción abierta",
+        "Cobrar con `pasarela.cobrar(...)`, todavía sin transacción",
+        "Abrir la unidad de trabajo: descontar stock y `pedido.marcarComoPagado(...)`",
+        "Guardar el pedido y publicar sus eventos, aún dentro de la unidad de trabajo",
+        "Notificar al cliente con `notificador.notificarConfirmacion(...)`, tras el commit"
+      ],
+      "explicacion": "Validar sin transacción, cobrar fuera de ella, persistir en una transacción corta y notificar después del commit. Si el cobro se rechaza, no se ha guardado nada; si falla la transacción, se anula el cobro."
+    },
+    {
+      "id": "d8-e30",
+      "tipo": "multi",
+      "concepto": "d8-transaccion-corta",
+      "dificultad": 2,
+      "pregunta": "Diseñas `ConfirmarPedidoService`. ¿Cuáles de estas llamadas a puertos deben ir DENTRO de `unidadDeTrabajo.ejecutar(...)`, es decir, dentro de la transacción corta de BD?",
+      "opciones": [
+        { "texto": "`catalogo.descontarStock(...)`: resta el stock en la tabla de productos", "correcta": true, "porque": "Es una escritura en BD que debe confirmarse o deshacerse junto con el pedido." },
+        { "texto": "`pedidos.guardar(pedido)`: persiste el pedido ya marcado como pagado", "correcta": true, "porque": "Persistir el nuevo estado del pedido es el núcleo de la transacción." },
+        { "texto": "`pasarela.cobrar(...)`: pide el cargo a la pasarela por HTTP", "porque": "Es una llamada HTTP: se hace antes de abrir la transacción, para no retener la conexión ni cobrar dentro de algo que luego puede hacer rollback." },
+        { "texto": "`notificador.notificarConfirmacion(pedido)`: envía el email al cliente", "porque": "El email es un efecto no crítico: va después del commit, y su fallo no debe deshacer un pedido ya pagado." },
+        { "texto": "`pasarela.anularCobro(referencia)`: pide a la pasarela que anule el cargo", "porque": "Es la compensación: se llama en el `catch`, cuando la transacción ya ha fallado, y también es una llamada externa." }
+      ],
+      "explicacion": "Dentro de la transacción van las escrituras en BD que deben confirmarse o deshacerse juntas: descontar stock y guardar el pedido. El cobro va antes, la notificación después, y la compensación solo si la transacción falla."
+    },
+    {
+      "id": "d8-e31",
+      "tipo": "cazar",
+      "concepto": "d8-transaccion-corta",
+      "dificultad": 2,
+      "enClase": true,
+      "enunciado": "Todo este método se ejecuta dentro de una transacción de base de datos. Marca las dos líneas que no deberían ejecutarse con la transacción abierta.",
+      "contexto": "service/PedidoService.java (monolito en capas; la clase está anotada con @Transactional)",
+      "codigo": "public PedidoEntity confirmarYCobrar(PedidoEntity p, String token) {\n    descontarStock(p);\n    p.setEstado(\"CONFIRMADO\");\n    pedidoRepository.save(p);\n\n    Map r = restTemplate.postForObject(urlCargos, cargo(p, token), Map.class);\n    p.setReferenciaPago((String) r.get(\"id\"));\n    p.setEstado(\"PAGADO\");\n\n    emailService.enviar(p.getClienteEmail(), plantillaConfirmacion(p));\n    return pedidoRepository.save(p);\n}",
+      "culpables": [
+        { "linea": 6, "porque": "Llamada HTTP a la pasarela con la transacción abierta: retiene la conexión de BD mientras responde y, si después hay rollback, el cargo ya está hecho." },
+        { "linea": 10, "porque": "Envío de email por SMTP dentro de la transacción: un servidor de correo lento la mantiene abierta 20 segundos y bloquea filas." }
+      ],
+      "explicacion": "La llamada HTTP y el envío del email son efectos externos: alargan la transacción y no se deshacen con un rollback. En el hexágono van detrás de los puertos `PasarelaDePago` y `NotificadorPedidos`, fuera de la unidad de trabajo."
+    },
+    {
+      "id": "d8-e32",
+      "tema": "cobro-aprobado-y-guardado-fallido",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-transaccion-corta",
+      "dificultad": 3,
+      "enClase": true,
+      "pregunta": "En `ConfirmarPedidoService` el cobro se hace antes de abrir la transacción. La pasarela aprueba el cobro, pero al guardar el pedido la transacción falla. ¿Qué debe hacer el caso de uso?",
+      "opciones": [
+        { "texto": "Llamar a `pasarela.anularCobro(referencia)` y relanzar la excepción", "correcta": true, "porque": "Es la compensación: como un rollback de BD no deshace el cobro, el caso de uso lo anula de forma explícita para no cobrar nunca sin pedido." },
+        { "texto": "Nada más: el rollback de la transacción deshace también el cobro", "porque": "El rollback solo deshace escrituras en la BD; la llamada HTTP ya salió y el cargo está hecho." },
+        { "texto": "Notificar igualmente al cliente, porque el pago sí se ha realizado", "porque": "Se le confirmaría un pedido que no consta como pagado; la notificación solo va tras un commit correcto." },
+        { "texto": "Capturar la excepción y devolver éxito, porque el cobro fue aprobado", "porque": "Ocultar el fallo deja un cliente cobrado y un pedido que sigue en `BORRADOR`: justo el incidente del legacy." }
+      ],
+      "explicacion": "Un efecto externo antes de la transacción exige compensación: si lo de después falla, hay que deshacer a mano lo de antes. Y la compensación tampoco es gratis: si `anularCobro` falla hacen falta reintentos, una saga u outbox."
+    },
+    {
+      "id": "d8-e33",
+      "tipo": "dependencia",
+      "concepto": "d8-adaptadores",
+      "dificultad": 2,
+      "enClase": true,
+      "origen": { "zona": "adaptador-in", "nombre": "PedidoController" },
+      "relacion": "inyecta",
+      "destino": { "zona": "servicio", "nombre": "ConfirmarPedidoService" },
+      "permitida": false,
+      "explicacion": "El adaptador de entrada depende del puerto (`ConfirmarPedidoUseCase`), no de su implementación. Así se puede cambiar lo que hay detrás (el adaptador legacy, el servicio nuevo, un decorador con métricas) sin tocar el controlador. Hay una regla de ArchUnit que lo vigila."
+    },
+    {
+      "id": "d8-e34",
+      "tipo": "multi",
+      "concepto": "d8-adaptadores",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "¿Cuáles de estas cosas SÍ son trabajo legítimo de un adaptador en el hexágono de pedidos?",
+      "opciones": [
+        { "texto": "Convertir un `Pedido` en `PedidoJpaEntity` y al revés", "correcta": true, "porque": "Traducir entre el modelo de dominio y el de persistencia es exactamente su papel." },
+        { "texto": "Devolver `Rechazado` cuando la pasarela responde 402 (pago rechazado)", "correcta": true, "porque": "Traduce el protocolo del proveedor al lenguaje del puerto (`ResultadoPago`)." },
+        { "texto": "Convertir `PedidoNoEncontradoException` en una respuesta 404", "correcta": true, "porque": "Traducir excepciones de dominio a HTTP es cosa del adaptador web (`PedidoExceptionHandler`)." },
+        { "texto": "Leer la URL y la API key de la pasarela desde `PagosProperties`", "correcta": true, "porque": "La configuración técnica vive en el adaptador que la usa, no en los servicios." },
+        { "texto": "Aplicar el descuento de noviembre antes de enviar el importe a la pasarela", "porque": "Es una regla de negocio: vive en `CalculadoraDePrecios`, y el adaptador recibe el importe ya calculado." },
+        { "texto": "Comprobar que el pedido está en `BORRADOR` antes de guardarlo", "porque": "Las transiciones de estado las protege `Pedido`; un adaptador con ese `if` duplica una invariante." },
+        { "texto": "Consultar `PedidoJpaRepository` desde el controlador para ahorrar un mapeo", "porque": "Los adaptadores no se conocen entre sí: web no llama a persistencia, todo pasa por los puertos." }
+      ],
+      "explicacion": "Un adaptador traduce: lo de fuera a objetos del núcleo y al revés (HTTP, SQL, JSON, códigos de error, configuración). Lo que no hace es decidir: ninguna regla de negocio y ningún atajo hacia otro adaptador."
+    },
+    {
+      "id": "d8-e35",
+      "tipo": "cazar",
+      "concepto": "d8-adaptadores",
+      "dificultad": 3,
+      "enunciado": "Este controlador del hexágono ha recuperado viejos hábitos del monolito. Marca las cuatro líneas que rompen la arquitectura.",
+      "contexto": "infrastructure/adapter/in/web/PedidoController.java",
+      "codigo": "@RestController\n@RequestMapping(\"/api/pedidos\")\nclass PedidoController {\n\n    private final CancelarPedidoUseCase cancelarPedido;\n    private final ConsultarPedidoQuery consultarPedido;\n    private final PedidoJpaRepository pedidoJpaRepository;\n\n    // constructor con las tres dependencias\n\n    @PostMapping(\"/{id}/cancelar\")\n    PedidoResponse cancelar(@PathVariable UUID id) {\n        Pedido pedido = consultarPedido.porId(new PedidoId(id));\n        if (pedido.estado() == ENVIADO) throw new PedidoException(\"Enviado\");\n        cancelarPedido.ejecutar(pedido.id());\n        return PedidoResponse.desde(consultarPedido.porId(pedido.id()));\n    }\n\n    @GetMapping(\"/{id}\")\n    PedidoJpaEntity obtener(@PathVariable UUID id) {\n        return pedidoJpaRepository.findById(id).orElseThrow();\n    }\n}",
+      "culpables": [
+        { "linea": 7, "porque": "El adaptador web inyecta el repositorio de Spring Data: los adaptadores no se conocen entre sí, todo pasa por los puertos." },
+        { "linea": 14, "porque": "Regla de negocio en el controlador: decidir si un pedido se puede cancelar es cosa de `Pedido.cancelar()`. Desde Kafka o un batch, esta comprobación no se ejecutaría." },
+        { "linea": 20, "porque": "Devuelve una entidad JPA como JSON: el esquema de la BD se convierte en el contrato del API. El controlador responde con su DTO, `PedidoResponse`." },
+        { "linea": 21, "porque": "Lee directamente de persistencia saltándose `ConsultarPedidoQuery`: un id inexistente ya no pasa por la excepción de dominio ni por su traducción a 404." }
+      ],
+      "explicacion": "El controlador traduce, llama al puerto y traduce. No decide reglas (eso es de `Pedido.cancelar()`), no conoce el repositorio de Spring Data y nunca devuelve entidades JPA: responde con un DTO propio. Consultar por el puerto de entrada, como en la línea 13, sí es correcto."
+    },
+    {
+      "id": "d8-e36",
+      "tipo": "test",
+      "concepto": "d8-adaptadores",
+      "dificultad": 3,
+      "pregunta": "En la tabla `pedidos` hay filas antiguas con el estado escrito como `confirmado`, en minúsculas. El dominio usa el enum `EstadoPedido`. ¿Dónde se resuelve esa diferencia?",
+      "opciones": [
+        { "texto": "En `PedidoPersistenceMapper`, al convertir la entidad JPA en `Pedido`", "correcta": true, "porque": "Es una rareza de los datos almacenados: la absorbe el traductor de persistencia y el dominio nunca se entera." },
+        { "texto": "En `EstadoPedido`, añadiendo al enum un valor `confirmado` en minúsculas", "porque": "Metería en el modelo de negocio un accidente histórico de la BD: el dominio empezaría a cambiar por culpa de los datos." },
+        { "texto": "En `ConfirmarPedidoService`, normalizando el estado antes de usar el pedido", "porque": "El caso de uso recibe ya un `Pedido` de dominio; no ve cadenas ni columnas, y no debe conocer el formato de la tabla." },
+        { "texto": "En `Pedido.reconstituir`, aceptando el estado como `String`", "porque": "El agregado volvería al estado como `String` de la entidad anémica; la conversión a enum debe ocurrir antes de llegar al dominio." }
+      ],
+      "explicacion": "El adaptador de salida traduce lo que hay fuera (columnas, formatos, datos históricos) a objetos de dominio válidos. Las peculiaridades de la BD se quedan en el mapper; el dominio solo conoce `EstadoPedido`."
+    },
+    {
+      "id": "d8-e37",
+      "tipo": "emparejar",
+      "concepto": "d8-tests-por-capa",
+      "dificultad": 1,
+      "enunciado": "Une cada pieza del hexágono de pedidos con la forma de probarla.",
+      "pares": [
+        { "izq": "`Pedido` y `Dinero`", "der": "JUnit puro: se instancian y se comprueban sus reglas en milisegundos" },
+        { "izq": "`ConfirmarPedidoService`", "der": "`new` del servicio con fakes en memoria y mocks de sus puertos" },
+        { "izq": "`PedidoController`", "der": "Slice web (`@WebMvcTest`) con los puertos de entrada simulados" },
+        { "izq": "`StripeLikePasarelaAdapter`", "der": "WireMock haciendo de servidor del proveedor de pagos" },
+        { "izq": "`PedidoPersistenceAdapter`", "der": "PostgreSQL real en un contenedor (Testcontainers)" },
+        { "izq": "El API completo, de punta a punta", "der": "Golden master: comparar las respuestas con ficheros aprobados" }
+      ],
+      "explicacion": "Cada capa con su herramienta: dominio y casos de uso sin Spring, adaptadores con un slice o con el sistema externo simulado o real, y pocos tests de sistema. Así la suite es rápida y fiable."
+    },
+    {
+      "id": "d8-e38",
+      "tipo": "vf",
+      "concepto": "d8-tests-por-capa",
+      "dificultad": 1,
+      "enClase": true,
+      "afirmacion": "Para comprobar que `Pedido.confirmar()` rechaza un pedido vacío hace falta arrancar el contexto de Spring con `@SpringBootTest`.",
+      "respuesta": false,
+      "explicacion": "El dominio es Java puro: el test crea un `Pedido`, llama a `confirmar()` y espera la excepción. Sin Spring, sin BD, en milisegundos. Probar el dominio con `@SpringBootTest` es uno de los errores típicos: la suite se vuelve lenta y nadie la ejecuta."
+    },
+    {
+      "id": "d8-e39",
+      "tema": "probar-servicio-con-fakes",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-tests-por-capa",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "¿Qué decisión de diseño permite probar `ConfirmarPedidoService` sin Spring, sin base de datos y sin llamar a la pasarela real?",
+      "opciones": [
+        { "texto": "Que dependa de puertos (interfaces) recibidos por constructor", "correcta": true, "porque": "Basta con hacer `new` del servicio pasándole dobles: un repositorio en memoria escrito a mano y una pasarela simulada. Es la inversión de dependencias llevada al test." },
+        { "texto": "Que esté anotado con `@Service` para que Spring lo inyecte en el test", "porque": "Obligaría a arrancar un contexto de Spring; además, en la referencia el servicio es Java plano y se registra en `BeanConfiguration`." },
+        { "texto": "Que use una base de datos H2 en memoria en lugar de PostgreSQL", "porque": "Seguiría siendo un test con BD y con Spring. El caso de uso no necesita ninguna base de datos: le basta un `PedidoRepository` falso." },
+        { "texto": "Que todos sus métodos sean estáticos y no guarden estado", "porque": "Con métodos estáticos no se podrían sustituir las dependencias: justo lo contrario de lo que hace falta." }
+      ],
+      "explicacion": "Inyectar por constructor es la técnica; depender de abstracciones es el diseño. Como el servicio solo conoce puertos, en el test se sustituyen por dobles hechos a mano (un repositorio en memoria) y la prueba corre en milisegundos, sin Spring ni BD."
+    },
+    {
+      "id": "d8-e40",
+      "tipo": "dependencia",
+      "concepto": "d8-cambio-en-el-borde",
+      "dificultad": 1,
+      "origen": { "zona": "adaptador-in", "nombre": "PagosExternosKafkaListener" },
+      "relacion": "inyecta",
+      "destino": { "zona": "puerto-in", "nombre": "ConfirmarPedidoUseCase" },
+      "permitida": true,
+      "explicacion": "Un listener de Kafka es un adaptador de entrada más: traduce el mensaje a un comando y llama al mismo puerto que usa el REST. Mismo caso de uso, cero duplicación."
+    },
+    {
+      "id": "d8-e41",
+      "tema": "nuevo-adaptador-de-entrada",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-cambio-en-el-borde",
+      "dificultad": 1,
+      "pregunta": "El negocio pide que las confirmaciones de pedido lleguen también por Kafka, además de por REST. En un hexágono, ¿qué hay que escribir?",
+      "opciones": [
+        { "texto": "Un listener nuevo que llama al puerto `ConfirmarPedidoUseCase`", "correcta": true, "porque": "Es otro adaptador de entrada: traduce el mensaje a `ConfirmarPedidoCommand` y reutiliza el caso de uso tal cual." },
+        { "texto": "Un segundo `ConfirmarPedidoService` adaptado a mensajes de Kafka", "porque": "Duplicaría la orquestación. El caso de uso no sabe ni le importa por dónde entra la petición." },
+        { "texto": "Un método `confirmarDesdeKafka()` en el agregado `Pedido`", "porque": "El dominio no conoce los canales de entrada: `confirmar()` es el mismo venga de donde venga." },
+        { "texto": "Un listener que llame al endpoint REST de `PedidoController`", "porque": "Los adaptadores no se llaman entre sí: son dos puertas distintas hacia el mismo puerto de entrada." }
+      ],
+      "explicacion": "Un canal de entrada nuevo es un adaptador de entrada nuevo que llama al puerto que ya existe. Dominio y caso de uso no cambian. Con Kafka hay que pensar además en la idempotencia: el mensaje puede llegar dos veces."
+    },
+    {
+      "id": "d8-e42",
+      "tipo": "clasificar",
+      "concepto": "d8-cambio-en-el-borde",
+      "dificultad": 2,
+      "enunciado": "Clasifica cada pieza del borde del hexágono de pedidos, incluidas las que llegan después de migrar.",
+      "categorias": [
+        { "id": "in", "nombre": "Adaptador de entrada" },
+        { "id": "out", "nombre": "Adaptador de salida" },
+        { "id": "dec", "nombre": "Decorador de un puerto de entrada" }
+      ],
+      "items": [
+        { "texto": "`PedidoController`: recibe peticiones HTTP", "categoria": "in", "porque": "Conduce la aplicación: traduce HTTP y llama a los puertos de entrada." },
+        { "texto": "`PagosExternosKafkaListener`: recibe un mensaje y confirma el pedido", "categoria": "in", "porque": "Otro canal de entrada hacia el mismo caso de uso." },
+        { "texto": "Un scheduler nocturno que confirma los pedidos de un fichero", "categoria": "in", "porque": "Es otro actor que conduce la aplicación: llama al caso de uso." },
+        { "texto": "`KafkaPublicadorDeEventos`: envía `PedidoEventoV1` a un topic", "categoria": "out", "porque": "Implementa el puerto `PublicadorDeEventos`." },
+        { "texto": "`PagosServiceClientAdapter`: llama por HTTP al microservicio de pagos", "categoria": "out", "porque": "Implementa `PasarelaDePago`; sustituye a `StripeLikePasarelaAdapter`." },
+        { "texto": "`SpringUnidadDeTrabajoAdapter`: abre y cierra la transacción", "categoria": "out", "porque": "Implementa el puerto de salida `UnidadDeTrabajo` con la tecnología de Spring." },
+        { "texto": "`ConfirmarPedidoMedido`: cuenta confirmaciones y pagos rechazados", "categoria": "dec", "porque": "Implementa `ConfirmarPedidoUseCase` y delega en el servicio real: mide sin que el caso de uso lo sepa." }
+      ],
+      "explicacion": "Lo que llama a la aplicación es un adaptador de entrada (REST, listener, scheduler). Lo que la aplicación llama a través de un puerto es un adaptador de salida (BD, HTTP, Kafka, transacciones). La observabilidad se añade envolviendo el puerto de entrada al cablear."
+    },
+    {
+      "id": "d8-e43",
+      "tipo": "multi",
+      "concepto": "d8-cambio-en-el-borde",
+      "dificultad": 3,
+      "pregunta": "La empresa cambia de proveedor de pagos. En el hexágono migrado, ¿qué hay que crear o modificar?",
+      "opciones": [
+        { "texto": "Un adaptador nuevo que implemente `PasarelaDePago`", "correcta": true, "porque": "Es la única pieza que conoce el protocolo del proveedor." },
+        { "texto": "El test con WireMock del nuevo adaptador", "correcta": true, "porque": "El contrato HTTP con el proveedor nuevo se prueba en el test de su adaptador." },
+        { "texto": "El puerto `PasarelaDePago`", "porque": "El puerto habla de cobrar y anular cobros en lenguaje de negocio, no de un proveedor: por eso no se llama `StripeClient`." },
+        { "texto": "`ConfirmarPedidoService`", "porque": "Solo conoce el puerto; no sabe qué adaptador hay detrás." },
+        { "texto": "El agregado `Pedido` y `PedidoTest`", "porque": "Cambio de tecnología es cambio en el borde: cero cambios en el dominio y en sus tests." },
+        { "texto": "`PedidoController` y `PedidoResponse`", "porque": "El adaptador web no conoce al de pagos: los adaptadores no dependen entre sí." }
+      ],
+      "explicacion": "Es la métrica que le importa al negocio: de unos 12 ficheros tocados en el legacy (tres semanas) a un adaptador y su test. Si cambiar de pasarela obligara a tocar el puerto o el caso de uso, el puerto estaría mal definido."
+    },
+    {
+      "id": "d8-e44",
+      "tipo": "huecos",
+      "concepto": "d8-cambio-en-el-borde",
+      "dificultad": 2,
+      "enunciado": "Completa el adaptador que publica en Kafka los eventos del pedido.",
+      "codigo": "package com.curso.pedidos.infrastructure.adapter.{{1}}.messaging;\n\n@Component\nclass KafkaPublicadorDeEventos implements {{2}} {\n\n    private final KafkaTemplate<String, Object> kafka;\n\n    @Override\n    public void publicar(List<EventoDeDominio> eventos) {\n        eventos.forEach(e -> kafka.send(\"tienda.pedidos.v1\",\n                e.pedidoId().valor().toString(), {{3}}));\n    }\n}",
+      "huecos": {
+        "1": { "correcta": "out", "distractores": ["in", "config"], "porque": "La aplicación lo llama a través de un puerto de salida: es un adaptador conducido." },
+        "2": { "correcta": "PublicadorDeEventos", "distractores": ["EventoDeDominio", "ConfirmarPedidoUseCase", "KafkaListener"], "porque": "Implementa el puerto que ya existía; el caso de uso no cambia." },
+        "3": { "correcta": "PedidoEventoV1.desde(e)", "distractores": ["e", "pedidos.buscarPorId(e.pedidoId())", "new PedidoJpaEntity(e)"], "porque": "No se publica el evento de dominio tal cual: se traduce a un evento de integración versionado." }
+      },
+      "explicacion": "Kafka es un adaptador de salida más de `PublicadorDeEventos`. Los eventos de dominio son internos y cambian con el modelo; hacia fuera se publica un contrato estable y versionado (`PedidoEventoV1`) que vive en infraestructura."
+    },
+    {
+      "id": "d8-e45",
+      "tipo": "test",
+      "concepto": "d8-fitness-functions",
+      "dificultad": 1,
+      "pregunta": "El equipo ha escrito en la wiki «el dominio no importa Spring». Seis meses después, `Pedido` tiene un `@Autowired`. ¿Qué habría evitado la degradación?",
+      "opciones": [
+        { "texto": "Una regla de ArchUnit que rompa el build del CI", "correcta": true, "porque": "Una fitness function comprueba la regla en cada build: el `@Autowired` no habría llegado a la rama principal." },
+        { "texto": "Exigir un 90 % de cobertura global con JaCoCo", "porque": "La cobertura mide qué código ejecutan los tests, no quién depende de quién; y exigirla global obliga a testear getters." },
+        { "texto": "Ampliar la página de la wiki con ejemplos y el porqué de la regla", "porque": "Explicarla mejor no la vigila: una regla escrita pero sin test se erosiona igual." },
+        { "texto": "Revisiones de código más estrictas en cada pull request", "porque": "Ayudan, pero dependen de que alguien se acuerde un viernes con prisa. La regla tiene que comprobarla una máquina." }
+      ],
+      "explicacion": "Una regla de arquitectura que no está en el pipeline es una sugerencia. Las fitness functions (aquí, `ArquitecturaHexagonalTest` con ArchUnit) convierten la regla en un test que rompe el build."
+    },
+    {
+      "id": "d8-e46",
+      "tipo": "emparejar",
+      "concepto": "d8-fitness-functions",
+      "dificultad": 2,
+      "enunciado": "Une cada herramienta de evaluación con lo que realmente te dice.",
+      "pares": [
+        { "izq": "ArchUnit", "der": "Si se respetan las reglas de dependencias y de nombres" },
+        { "izq": "Golden master", "der": "Si el comportamiento del API ha cambiado" },
+        { "izq": "JaCoCo", "der": "Qué código ejecutan los tests" },
+        { "izq": "PIT (mutation testing)", "der": "Qué código comprueban de verdad los tests" },
+        { "izq": "Inestabilidad I = Ce / (Ca + Ce)", "der": "Cuánto depende un paquete de otros frente a cuánto dependen de él" }
+      ],
+      "explicacion": "Cada herramienta responde a una pregunta distinta. Cobertura no es calidad: una línea puede ejecutarse sin que ningún test compruebe su resultado, y eso es lo que destapa el mutation testing. Y ninguna métrica dice si la decisión era la correcta: eso queda para las personas."
+    },
+    {
+      "id": "d8-e47",
+      "tipo": "dependencia",
+      "concepto": "d8-fitness-functions",
+      "dificultad": 2,
+      "origen": { "zona": "dominio", "nombre": "Pedido" },
+      "relacion": "importa",
+      "destino": { "zona": "puerto-out", "nombre": "PedidoRepository" },
+      "permitida": false,
+      "explicacion": "En la estructura del curso los puertos viven en `application`, y el dominio solo depende de Java y de sí mismo: ni siquiera de `application`. Si `Pedido` se guardara a sí mismo usando el repositorio, la flecha apuntaría hacia fuera. Guardar es cosa del caso de uso, y ArchUnit tiene una regla específica que lo vigila."
+    },
+    {
+      "id": "d8-e48",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-adr",
+      "dificultad": 1,
+      "pregunta": "¿Qué es un ADR (Architecture Decision Record)?",
+      "opciones": [
+        { "texto": "Un documento corto que recoge una decisión, su contexto y sus consecuencias", "correcta": true, "porque": "Captura una decisión arquitectónica significativa para que dentro de un año se sepa por qué se tomó. Incluye también las consecuencias negativas." },
+        { "texto": "Un diagrama, siempre actualizado, de todos los componentes y capas del sistema", "porque": "Eso es documentación de estructura. El ADR no describe cómo es el sistema, sino por qué se decidió algo." },
+        { "texto": "Un test automático que verifica en el CI las reglas de arquitectura", "porque": "Eso es una fitness function. El ADR la complementa: cada decisión verificable debería tener su test." },
+        { "texto": "El acta de la reunión en la que el equipo votó la arquitectura", "porque": "No es un acta ni una lista de opiniones: recoge hechos, la decisión en voz activa y todas sus consecuencias." }
+      ],
+      "explicacion": "Un ADR recoge una sola decisión: estado, contexto, decisión y consecuencias (buenas, malas y neutras). Vive en el repo, se numera y no se borra. La decisión de adoptar hexagonal es el ADR-0001 del proyecto."
+    },
+    {
+      "id": "d8-e49",
+      "tipo": "clasificar",
+      "concepto": "d8-adr",
+      "dificultad": 2,
+      "enunciado": "Estás redactando el ADR-0001 «Adoptar arquitectura hexagonal para el módulo de pedidos». ¿En qué sección va cada frase?",
+      "categorias": [
+        { "id": "ctx", "nombre": "Contexto" },
+        { "id": "dec", "nombre": "Decisión" },
+        { "id": "con", "nombre": "Consecuencias" }
+      ],
+      "items": [
+        { "texto": "`PedidoService` tiene unas 300 líneas y no hay tests automatizados", "categoria": "ctx", "porque": "Un hecho de partida, sin opinión." },
+        { "texto": "Cambiar de proveedor de pagos ha costado tres semanas las dos últimas veces", "categoria": "ctx", "porque": "Una fuerza de negocio que empuja la decisión." },
+        { "texto": "Ha habido cobros a clientes cuyo pedido hizo rollback", "categoria": "ctx", "porque": "Un incidente real: forma parte de los hechos que motivan el cambio." },
+        { "texto": "Vamos a reestructurar pedidos con dominio puro, puertos y adaptadores", "categoria": "dec", "porque": "«Vamos a…», en voz activa: es la decisión." },
+        { "texto": "Vamos a migrar endpoint a endpoint, con un golden master del API como red", "categoria": "dec", "porque": "El cómo también se decide: migración incremental en lugar de reescritura. De nuevo «vamos a…»." },
+        { "texto": "A cambio habrá más clases: modelo y entidad JPA separados, mappers y DTOs", "categoria": "con", "porque": "Es lo que pasa después de aplicar la decisión, y es negativo: un ADR honesto también lo incluye." },
+        { "texto": "Cambiar de pasarela se reducirá a escribir un adaptador", "categoria": "con", "porque": "No es algo que el equipo decida hacer: es el efecto, positivo, de aplicar la decisión." },
+        { "texto": "Mientras dure la migración convivirán código legacy y hexagonal", "categoria": "con", "porque": "Otro efecto de la decisión, negativo y con su riesgo: que el legacy no llegue a retirarse." }
+      ],
+      "explicacion": "Contexto: los hechos y las fuerzas en juego, sin opinar. Decisión: «vamos a…», en voz activa. Consecuencias: todo lo que pasa después, también lo malo (más clases, convivencia, curva de entrada). Un ADR que solo lista ventajas no es creíble."
+    },
+    {
+      "id": "d8-e50",
+      "tipo": "vf",
+      "concepto": "d8-adr",
+      "dificultad": 1,
+      "afirmacion": "Si una decisión recogida en un ADR cambia, el ADR original no se borra ni se reescribe con la decisión nueva: se escribe otro ADR que lo sustituye.",
+      "respuesta": true,
+      "explicacion": "Los ADR se numeran y no se borran. Al antiguo solo se le cambia el estado a «Sustituido por ADR-XXXX»: así se conserva por qué se decidió aquello y qué ha cambiado después. Git dice qué cambió en el código; el ADR dice por qué."
+    },
+    {
+      "id": "d8-e51",
+      "tipo": "vf",
+      "concepto": "d8-cuando-compensa",
+      "dificultad": 1,
+      "enClase": true,
+      "afirmacion": "Dentro de un mismo sistema, el módulo de pedidos puede ser hexagonal mientras informes o un CRUD de tablas maestras siguen en capas simples: no todo tiene que usar la misma arquitectura.",
+      "respuesta": true,
+      "explicacion": "El hexágono se aplica donde hay reglas que proteger. En el proyecto, reembolsos e informes se quedan en capas, y en un monolito modular cada módulo puede tener su estructura interna. Hexágono para un CRUD de tablas maestras: cinco clases para guardar un nombre."
+    },
+    {
+      "id": "d8-e52",
+      "tema": "cuando-compensa-hexagonal",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-cuando-compensa",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "Te encargan un mantenimiento de tablas maestras: altas, bajas y cambios de categorías de producto, sin reglas de negocio ni integraciones. ¿Qué arquitectura es la más razonable?",
+      "opciones": [
+        { "texto": "Vertical Slice o unas capas simples, sin puertos ni mappers", "correcta": true, "porque": "Sin reglas que proteger ni tecnología que vaya a cambiar, los puertos, los mappers y los modelos separados son coste sin beneficio." },
+        { "texto": "Hexagonal completa, para mantener la coherencia con el resto del sistema", "porque": "La coherencia no justifica cinco clases para guardar un nombre: no hay arquitectura universal, hay contexto." },
+        { "texto": "Hexagonal, pero con `@Entity` en el dominio para ahorrar mappers", "porque": "Sigue siendo sobreingeniería para un CRUD, y un hexágono a medias suma costes sin aportar nada." },
+        { "texto": "Un microservicio propio con su hexágono, por si crece en el futuro", "porque": "Diseñar para un futuro hipotético añade despliegue, red y contratos a algo que hoy es un formulario." }
+      ],
+      "explicacion": "El hexágono paga cuando hay reglas de negocio que proteger y tecnología que va a cambiar. Para un CRUD sin reglas bastan Vertical Slice o capas simples. Decide con criterio, escríbelo en un ADR y revísalo si cambia el contexto."
+    },
+    {
+      "id": "d8-e53",
+      "tipo": "clasificar",
+      "concepto": "d8-cuando-compensa",
+      "dificultad": 3,
+      "enClase": true,
+      "enunciado": "Estás repartiendo esfuerzo en la tienda online. ¿En qué casos compensa una arquitectura hexagonal?",
+      "categorias": [
+        { "id": "si", "nombre": "Compensa el hexágono" },
+        { "id": "no", "nombre": "Basta algo más simple" }
+      ],
+      "items": [
+        { "texto": "Pedidos: estados, invariantes y un proveedor de pagos que ya ha cambiado dos veces", "categoria": "si", "porque": "Reglas que proteger y tecnología que cambia: los dos motivos a la vez." },
+        { "texto": "El microservicio de pagos: guarda cobros, gestiona reembolsos y habla con el proveedor externo", "categoria": "si", "porque": "Tiene reglas propias y habla con un proveedor externo: el microservicio de pagos lleva su propio hexágono." },
+        { "texto": "Mantenimiento de la tabla de categorías de producto: alta, baja y modificación", "categoria": "no", "porque": "CRUD sin reglas: Vertical Slice o capas simples." },
+        { "texto": "Un prototipo para enseñar una idea al cliente la semana que viene", "categoria": "no", "porque": "Vive poco y no hay reglas que estabilizar: el coste extra no se amortiza." },
+        { "texto": "Un servicio proxy que reenvía peticiones a otro sistema sin transformarlas", "categoria": "no", "porque": "No hay dominio que aislar: sería un hexágono vacío." },
+        { "texto": "Informes de ventas y exportación a CSV, que solo leen y agregan datos", "categoria": "no", "porque": "Solo lectura, sin invariantes: en el proyecto se quedan en capas, y está bien." }
+      ],
+      "explicacion": "Dos preguntas: ¿hay reglas de negocio que proteger?, ¿hay tecnología que va a cambiar? Si ambas respuestas son «no» (un CRUD, un prototipo, un proxy, informes de solo lectura), el hexágono es sobreingeniería."
+    },
+    {
+      "id": "d8-e54",
+      "tema": "hexagono-anemico",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-cuando-compensa",
+      "dificultad": 3,
+      "enClase": true,
+      "pregunta": "Un equipo «migra a hexagonal»: crea los paquetes `domain`, `application` e `infrastructure`, con sus puertos y adaptadores. Pero `Pedido` solo tiene getters y setters, y todos los `if` de negocio siguen en los servicios. ¿Cuál es el diagnóstico?",
+      "opciones": [
+        { "texto": "Es un modelo anémico: pagan el coste del hexágono sin su beneficio", "correcta": true, "porque": "Más carpetas, mappers y clases, pero las reglas siguen dispersas y sin proteger. Lo difícil del hexágono no son los puertos: es el dominio rico." },
+        { "texto": "Está bien: lo esencial del hexágono son los puertos y los adaptadores", "porque": "Los puertos aíslan la tecnología, pero si las reglas no viven en el dominio no hay nada valioso que aislar." },
+        { "texto": "Falta solo mover los `if` de los servicios a los controladores", "porque": "Sería volver al monolito: lógica atada a HTTP e imposible de reutilizar desde otro canal." },
+        { "texto": "El problema es que faltan interfaces: cada servicio debería tener la suya", "porque": "Un puerto por clase «por si acaso» es otro error típico: las interfaces van en las fronteras, no en todas partes." }
+      ],
+      "explicacion": "Un modelo rico vale más que diez servicios. Si el agregado solo tiene getters y setters, la arquitectura hexagonal solo te da más carpetas. Las reglas van en métodos de negocio del agregado (`confirmar()`, no `setEstado()`), y el caso de uso se limita a orquestar."
+    },
+    {
+      "id": "d8-e55",
+      "tipo": "test",
+      "examen": true,
+      "concepto": "d8-puertos",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "Un servicio llama a un sistema legacy con WebFlux, y su puerto de salida queda así: `Mono<Pedido> buscar(PedidoId id);`. `Mono` es un tipo de Reactor, la librería reactiva de Spring. ¿Qué problema tiene esa firma?",
+      "opciones": [
+        { "texto": "Mete un tipo de una librería en el contrato: el puerto ya no habla solo con tipos del dominio o del JDK", "correcta": true, "porque": "Con `Mono` en el puerto, el caso de uso que lo usa y sus tests pasan a depender de Reactor." },
+        { "texto": "Ninguno: `Pedido` es un tipo del dominio, así que la firma es correcta", "porque": "El método devuelve `Mono`, no `Pedido`. Envolver el dominio en un tipo de librería ya mete esa librería en el núcleo." },
+        { "texto": "Que debería devolver `Mono<PedidoJpaEntity>` para ahorrarse el mapeo", "porque": "Sería peor: sumaría un tipo de persistencia al tipo reactivo. Un puerto habla en tipos del dominio." },
+        { "texto": "El nombre: debería llamarse `buscarReactivo` para que se note la tecnología", "porque": "Los puertos se nombran en el idioma del negocio. Poner la tecnología en el nombre no arregla la firma: la empeora." }
+      ],
+      "explicacion": "En la firma de un puerto solo hay tipos del dominio, del propio puerto o del JDK. En la sesión de cierre el formador desaconsejó WebFlux para llamar a un legacy: el límite lo pone el legacy y `Mono` acaba en los puertos. Con Java 21 e hilos virtuales el código es imperativo y el puerto devuelve `Optional<Pedido>` (`docs/cierre-del-curso/01-webflux-para-llamar-a-un-legacy.md`)."
+    },
+    {
+      "id": "d8-e56",
+      "tipo": "vf",
+      "concepto": "d8-adaptadores",
+      "dificultad": 2,
+      "enClase": true,
+      "afirmacion": "Si el puerto de consulta devuelve un `Optional` vacío y `PedidoController` responde por eso HTTP 404 (no encontrado), ese `if` es una regla de negocio que se ha escapado del hexágono.",
+      "respuesta": false,
+      "explicacion": "Ese `if` no decide nada del negocio: traduce un resultado del núcleo («no existe») al idioma de HTTP, que es el trabajo del adaptador. El formador lo matizó al repasar el tip de los adaptadores aburridos: mapear un `Optional` vacío a un 404 en el controlador es razonable. Lo que no puede estar ahí es una regla, como decidir si un pedido enviado se puede cancelar."
+    }
+  ]
+}

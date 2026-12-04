@@ -1,0 +1,1841 @@
+{
+  "dia": 6,
+  "titulo": "Casos de uso reales y patrones avanzados",
+  "subtitulo": "Persistencia real, transacciones, eventos que no se pierden y un pago que no cobra dos veces: dónde coloca el hexágono cada problema de infraestructura.",
+  "mantra": "El hexágono no hace desaparecer la base de datos, la transacción ni la red. Los pone en su sitio, para que cuando fallen —y fallarán— sepas exactamente dónde mirar.",
+  "conceptos": [
+    {
+      "id": "d6-dos-modelos",
+      "titulo": "Dos modelos con mapper o dominio anotado",
+      "esencial": true,
+      "zona": "salida",
+      "idea": "Puedes separar `Pedido` de `PedidoJpaEntity` con un mapper o anotar `Pedido` con `@Entity`. Las dos opciones son legítimas. Lo que no vale es elegir sin saber lo que cuesta.",
+      "detalle": [
+        "**Separar** es lo que hace el curso. `Pedido` vive sin anotaciones en el dominio y `PedidoJpaEntity` en el adaptador de persistencia. Pagas dos clases por concepto y un mapper que mantener.",
+        "**Anotar** ahorra código, pero JPA «infecta» el dominio. Exige un constructor vacío, así que se puede crear un `Pedido` sin invariantes. Y refactorizar el dominio pasa a ser migrar la BD.",
+        "**Criterio:** con un dominio rico o un esquema heredado, separa. En un CRUD con poca lógica, equipo pequeño y vida corta, anota, o ni siquiera montes un hexágono."
+      ],
+      "trampa": "Quedarse a medias: `@Entity` en el dominio y las reglas repartidas por los servicios. Sumas los costes de las dos opciones sin el beneficio de ninguna.",
+      "mantra": "Anotar el dominio es pedir un préstamo: velocidad hoy, intereses cuando el dominio crezca.",
+      "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-cqrs-ligero",
+      "titulo": "CQRS ligero: las lecturas se saltan el dominio",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "El agregado protege invariantes al modificar, y un listado no modifica nada. CQRS ligero: una sola base de datos y dos caminos, escribir por el dominio y leer con SQL directo.",
+      "detalle": [
+        "Cargar 50 agregados con sus líneas para pintar la pantalla «Mis pedidos» es lento e inútil. En una lectura no hay ninguna invariante que proteger.",
+        "El puerto de entrada `ConsultarPedidoQuery` devuelve vistas planas como `PedidoResumenView`, no `Pedido`. Un adaptador las rellena con SQL, sin agregado ni mapper de dominio por medio.",
+        "La paginación es un tipo propio de la aplicación, `PaginaDe<T>`. Devolver `Page` de Spring Data ataría el contrato al framework."
+      ],
+      "trampa": "Usar una vista de lectura para decidir una escritura: la vista puede estar desfasada. Las decisiones se toman con el agregado cargado dentro de la transacción.",
+      "mantra": "Escribe por el dominio, lee por el camino más corto.",
+      "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-limite-transaccional",
+      "titulo": "La transacción abraza al caso de uso",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "El caso de uso es la unidad de trabajo de negocio: cargar, llamar al dominio, guardar y apuntar el evento se confirman juntos o se revierten juntos. Por eso la transacción se abre y se cierra en él.",
+      "detalle": [
+        "La transacción no va en el controlador, ni en el dominio, ni en el adaptador de persistencia. En el adaptador cada `guardar` sería una transacción aparte y un pedido confirmado podría quedarse sin su evento.",
+        "Con `@Transactional` en el servicio no escribes código, pero la aplicación importa Spring. Con un puerto propio, `EjecutorTransaccional`, el límite queda explícito y la aplicación limpia.",
+        "Una transacción modifica **un solo agregado**. Reservar stock o sumar puntos al confirmar un pedido no van en ella: los dispara el evento y cada uno corre en su propia transacción."
+      ],
+      "ejemplo": {
+        "titulo": "El límite, explícito y sin Spring",
+        "codigo": "public void ejecutar(ConfirmarPedidoCommand cmd) {\n    tx.enTransaccion(() -> {\n        Pedido pedido = repository.buscarPorId(cmd.pedidoId())\n                .orElseThrow(() ->\n                        new PedidoNoEncontradoException(cmd.pedidoId()));\n        pedido.confirmar(clock.instant());\n        repository.guardar(pedido);\n        publicador.publicar(pedido.extraerEventos());\n    });\n}"
+      },
+      "trampa": "Llamar a un método `@Transactional` desde su misma clase, con `this.metodo()`: la llamada no pasa por el proxy de Spring y la transacción no se abre. Compila, y falla en producción.",
+      "mantra": "La transacción abraza al caso de uso, no al repositorio. Corta, de un solo agregado, y sin nadie esperando a la red dentro.",
+      "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-eventos-de-dominio",
+      "titulo": "Eventos de dominio: el agregado registra, no publica",
+      "esencial": true,
+      "zona": "dominio",
+      "idea": "Un evento de dominio es un hecho pasado con nombre de negocio: `PedidoConfirmado`. El agregado lo registra cuando cambia de estado. No lo publica: no sabe de brokers ni de transacciones.",
+      "detalle": [
+        "El agregado apunta el evento en una lista interna. Tras `guardar`, el servicio de aplicación la vacía con `extraerEventos()` y la entrega al puerto `PublicadorDeEventos`, en la misma transacción.",
+        "`PublicadorDeEventos` es un puerto de salida. El caso de uso es el mismo con cualquier adaptador que lo implemente. Lo que cambia es la fiabilidad.",
+        "El problema de fondo es la **escritura dual**: la BD y el broker de mensajes (Kafka) no comparten transacción. Si haces commit y luego falla el envío, el pedido está confirmado y nadie se entera."
+      ],
+      "ejemplo": {
+        "titulo": "El agregado registra; el servicio extrae y publica",
+        "codigo": "// Pedido (dominio): registra el hecho\npublic void confirmar(Instant ahora) {\n    // ...valida que el pedido está en BORRADOR\n    estado = EstadoPedido.CONFIRMADO;\n    eventos.add(new PedidoConfirmado(id, ahora));\n}\n\n// ConfirmarPedidoService (aplicación): publica tras guardar\npedido.confirmar(clock.instant());\nrepository.guardar(pedido);\npublicador.publicar(pedido.extraerEventos());"
+      },
+      "trampa": "Enviar al broker dentro de la transacción: si después hay rollback, el mundo ya se enteró de algo que no pasó. Y con el broker caído falla el caso de uso, aunque el negocio podría seguir.",
+      "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-outbox",
+      "titulo": "Transactional Outbox: el evento no se pierde",
+      "esencial": true,
+      "zona": "salida",
+      "idea": "El outbox escribe el evento en una tabla de la misma BD y en la misma transacción que el cambio. Un proceso aparte, el relay, lo lee después y lo publica en el broker. Así no hay escritura dual.",
+      "detalle": [
+        "Para el caso de uso nada cambia: el adaptador outbox implementa el mismo puerto `PublicadorDeEventos` con un `INSERT` en la tabla `outbox`. Pedido y evento se confirman en un solo commit, o los dos o ninguno.",
+        "El evento nunca se pierde, pero puede llegar repetido: si el relay publica y muere antes de marcar la fila, lo envía otra vez. El consumidor debe ser **idempotente**: procesarlo dos veces no cambia nada.",
+        "Un listener `AFTER_COMMIT` de Spring es la alternativa sencilla. Solo avisa si hay commit, pero pierde el evento si el proceso muere justo después. Vale para efectos prescindibles, como una caché."
+      ],
+      "trampa": "Serializar el `record` de dominio tal cual: renombrar un campo del dominio rompería a los consumidores. El payload es un contrato público: el adaptador lo construye como un DTO de mensaje.",
+      "mantra": "El evento se escribe donde se escribe el cambio, se publica cuando se puede y se consume como si llegara dos veces. Porque llegará.",
+      "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-pago-tres-fases",
+      "titulo": "PagarPedido: cobrar fuera de la transacción",
+      "esencial": true,
+      "zona": "aplicacion",
+      "idea": "Una transacción de BD no puede deshacer el mundo exterior. Por eso `PagarPedido` tiene tres fases: transacción corta, llamada a la pasarela sin transacción y otra transacción corta.",
+      "detalle": [
+        "Con el cobro dentro de `@Transactional`, si el guardado falla la BD hace rollback pero el cobro no. Resultado: cliente cobrado y pedido sin pagar.",
+        "Con el cobro dentro, la conexión a la BD queda retenida los 3 s que tarda la pasarela. Con un pool de 10 conexiones, toda la app hace como mucho unos 3 pagos por segundo.",
+        "La fase 1 apunta el intento de pago con una **clave de idempotencia** y la fase 2 se la envía a la pasarela. Tras un timeout se reintenta con la misma clave y la pasarela no cobra dos veces."
+      ],
+      "ejemplo": {
+        "titulo": "Tres fases en PagarPedidoService",
+        "codigo": "public ResultadoPagoPedido ejecutar(PagarPedidoCommand cmd) {\n    // FASE 1: tx corta (¿clave ya usada? + validar + apuntar el intento)\n    Preparacion prep = tx.enTransaccion(() -> preparar(cmd));\n\n    // FASE 2: SIN transacción (llamada externa)\n    ResultadoCobro cobro = pasarela.cobrar(new SolicitudCobro(\n            cmd.claveIdempotencia(), cmd.pedidoId().valor().toString(),\n            prep.intento().importe(), cmd.tokenPago()));\n\n    // FASE 3: tx corta (reflejar el resultado)\n    return registrarResultadoConReintentos(cmd, prep.intento(), cobro);\n}"
+      },
+      "trampa": "Llamar por HTTP o SMTP con una transacción de BD abierta. Con `@Transactional` sobre el método, todo él es una transacción: por eso este caso de uso usa el puerto `EjecutorTransaccional`.",
+      "mantra": "La base de datos no puede deshacer el mundo. Cobra fuera de la transacción, apunta dentro, y que la misma clave viaje de punta a punta.",
+      "fuente": "docs/day-06/05-caso-real-completo-pago-de-pedido.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-crear-reconstituir",
+      "titulo": "Dos factorías: crear y reconstituir",
+      "zona": "dominio",
+      "idea": "`Pedido.crear(...)` es un hecho de negocio: aplica las reglas de alta. `Pedido.reconstituir(...)` rehidrata desde la BD sin reglas ni eventos. El constructor es privado.",
+      "detalle": [
+        "El mapper del adaptador usa siempre `reconstituir`. Leer de la base de datos no es un hecho de negocio: no valida transiciones ni registra eventos.",
+        "La identidad la genera el dominio: `PedidoId.nuevo()` crea un UUID dentro de `crear`. El pedido tiene id desde que nace, antes del `INSERT`, y los tests no necesitan BD para tenerlo.",
+        "Con un id autoincremental de la BD el agregado no tiene identidad hasta que se guarda. El `equals` por id no funciona antes de persistir."
+      ],
+      "ejemplo": {
+        "titulo": "Dos factorías, un constructor privado",
+        "codigo": "public static Pedido crear(ClienteId clienteId, Instant ahora) {\n    return new Pedido(PedidoId.nuevo(), clienteId, List.of(),\n                      EstadoPedido.BORRADOR, ahora, null);\n}\n\n/** Reconstitución desde persistencia: NO es un caso de negocio. */\npublic static Pedido reconstituir(PedidoId id, ClienteId clienteId,\n        List<LineaPedido> lineas, EstadoPedido estado,\n        Instant creadoEn, Long version) {\n    return new Pedido(id, clienteId, lineas, estado, creadoEn, version);\n}"
+      },
+      "trampa": "Usar `crear(...)` en el mapper para rehidratar. Si `crear` registra un evento o valida fechas, cada lectura de BD dispara eventos fantasma o falla con pedidos antiguos.",
+      "mantra": "Crear no es reconstituir.",
+      "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-agregado-entero",
+      "titulo": "El agregado se guarda y se carga entero",
+      "zona": "salida",
+      "idea": "Un repositorio por agregado raíz, y el agregado se carga y se guarda como una unidad. No existe `LineaPedidoRepository`: las líneas solo se tocan a través de `Pedido`.",
+      "detalle": [
+        "Guardar trozos se salta el agregado. Con `lineaRepository.save(linea)` nadie comprueba que no se añaden líneas a un pedido confirmado.",
+        "El trabajo sucio es del adaptador: busca la `PedidoJpaEntity`, copia encima el estado del `Pedido`, reemplaza las líneas y la guarda.",
+        "El lazy loading choca con el hexágono: `pedido.total()` no puede depender de una sesión abierta. El adaptador carga el agregado completo y `spring.jpa.open-in-view` se desactiva."
+      ],
+      "trampa": "Añadir al puerto atajos como `actualizarEstado(id, estado)` «para no cargar todo»: es un `UPDATE` que esquiva las reglas del agregado.",
+      "mantra": "Guardar es guardar el agregado entero.",
+      "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-esquema-y-version",
+      "titulo": "Esquema versionado y bloqueo optimista",
+      "zona": "salida",
+      "idea": "El esquema evoluciona con migraciones Flyway, que son infraestructura pura. Las modificaciones concurrentes se detectan con una versión que el dominio transporta como dato opaco.",
+      "detalle": [
+        "Flyway aplica scripts SQL versionados que viven junto al adaptador de persistencia. Un script ya aplicado no se edita: el error se corrige con una migración nueva.",
+        "Lost update: Ana y Luis cargan el pedido 42 en versión 3. Ana confirma. Luis, con su copia vieja, cancela y pisa el cambio de Ana.",
+        "`Pedido` transporta un `Long version` sin interpretarlo. Al guardar, el adaptador lo compara con la versión de la BD y, si difieren, lanza `ConflictoDeConcurrenciaException`: la API responde **409 Conflict**."
+      ],
+      "trampa": "Probar el adaptador contra H2: tipos, `CHECK` y bloqueos no se comportan como en PostgreSQL. El adaptador de persistencia se prueba con Testcontainers.",
+      "mantra": "La versión que importa es la que leyó el usuario.",
+      "fuente": "docs/day-06/01-persistencia-y-bases-de-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-repository-vs-dao",
+      "titulo": "Repository no es DAO: el puerto no vuelca la BD",
+      "zona": "aplicacion",
+      "idea": "Un Repository simula una colección de agregados en lenguaje de dominio: es el puerto de salida natural. Un DAO es acceso técnico a tablas y vive dentro del adaptador.",
+      "detalle": [
+        "`PedidoJpaRepository` de Spring Data se llama «Repository», pero trabaja con `PedidoJpaEntity`: aquí se comporta como un DAO. El repositorio de verdad es el puerto `PedidoRepository`.",
+        "El error típico es el puerto como volcado de la BD: extiende `JpaRepository`, acumula un `findBy...` por pantalla y deja que `Page` se filtre hasta el controlador."
+      ],
+      "trampa": "Olvidar el `guardar` final «porque con JPA funcionaba». Funcionaba por dirty checking con el dominio anotado. Con modelos separados nadie detecta el cambio y se pierde.",
+      "mantra": "El repositorio es una colección de agregados, no un volcado de la base de datos.",
+      "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-specification",
+      "titulo": "Specification: el criterio de negocio en el dominio",
+      "zona": "dominio",
+      "idea": "Una especificación es un objeto que responde «¿este pedido cumple el criterio?». Compensa cuando una regla de selección es de negocio y se usa en varios sitios.",
+      "detalle": [
+        "Se define en el dominio, sin Spring. `EspecificacionPedido` tiene un método `seCumple(Pedido)` y el puerto la recibe con ese tipo: `buscarQueCumplan(EspecificacionPedido spec)`.",
+        "El adaptador la traduce a SQL para no cargar todos los pedidos en memoria. El repositorio en memoria de los tests no traduce nada: filtra con `spec::seCumple`."
+      ],
+      "trampa": "Poner `org.springframework.data.jpa.domain.Specification` en la firma del puerto: es cómodo, pero el puerto queda atado a JPA Criteria.",
+      "fuente": "docs/day-06/02-patrones-de-acceso-a-datos.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-trampas-transaccion",
+      "titulo": "Las trampas de @Transactional",
+      "zona": "fuera",
+      "idea": "`@Transactional` funciona porque Spring envuelve el bean en un proxy. La transacción solo se abre si la llamada pasa por él. Si no pasa, el código compila y en producción no hay transacción.",
+      "detalle": [
+        "**Self-invocation:** `importar()` llama a `this.importarUno()`, anotado con `REQUIRES_NEW`. La llamada interna no pasa por el proxy y la transacción nueva no se abre.",
+        "El arreglo es extraer el método a otro bean o usar `EjecutorTransaccional`, que no depende de proxies.",
+        "Las excepciones checked no provocan rollback por defecto. Mejor excepciones de dominio que extiendan `RuntimeException`."
+      ],
+      "trampa": "Fiarse del test unitario: en él no hay proxy, así que un self-invocation no se ve hasta producción.",
+      "fuente": "docs/day-06/03-gestion-de-transacciones.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-idempotencia-y-sagas",
+      "titulo": "Consistencia eventual, idempotencia y sagas",
+      "zona": "todo",
+      "idea": "Con eventos el sistema es inconsistente a propósito durante un rato. Para que siempre acabe consistente hacen falta consumidores idempotentes y, entre servicios, sagas con compensaciones.",
+      "detalle": [
+        "**Consumidor idempotente:** procesar el mismo mensaje dos veces tiene el mismo efecto que una. Marcar como pagado un pedido ya `PAGADO` no hace nada.",
+        "**Saga:** entre servicios con su propia BD no hay transacción que los abrace. Una saga encadena transacciones locales y, si una falla, ejecuta compensaciones que deshacen las anteriores.",
+        "En **coreografía** cada servicio reacciona a eventos de los demás. En **orquestación** un orquestador con estado envía comandos y decide las compensaciones."
+      ],
+      "trampa": "Tratar la compensación como un rollback. Un reembolso no borra el cobro: es otro movimiento, y el cliente ve los dos en su extracto.",
+      "mantra": "Consistencia eventual no es «a veces funciona»: es «siempre acaba siendo consistente, y sé qué estados intermedios existen».",
+      "fuente": "docs/day-06/04-eventos-de-dominio-y-consistencia.md",
+      "enClase": true
+    },
+    {
+      "id": "d6-pago-idempotencia",
+      "titulo": "Clave de idempotencia y fallos del pago",
+      "zona": "todo",
+      "idea": "Nunca se cobra dos veces el mismo pedido. Lo garantizan una clave de idempotencia que viaja del cliente a la BD y a la pasarela, y tratar el timeout como un resultado que no conocemos.",
+      "detalle": [
+        "La clave la genera el cliente, porque solo él sabe que dos peticiones son la misma intención de pago. Es la clave primaria de `intentos_pago` y se reenvía a la pasarela.",
+        "El puerto `PasarelaDePago` no lanza excepciones para los fallos esperados. Devuelve un resultado con tres casos: `Aprobado`, `Rechazado` e `Indeterminado`.",
+        "Un timeout no es un rechazo: no sabemos si se cobró. El intento sigue `EN_CURSO` y se resuelve reintentando con la misma clave o con un job de conciliación."
+      ],
+      "trampa": "Tratar el timeout como rechazo: el cliente reintenta y se cobra dos veces. O poner reintentos automáticos sobre el POST de cobro sin clave de idempotencia: es automatizar el doble cobro.",
+      "fuente": "docs/day-06/05-caso-real-completo-pago-de-pedido.md"
+    }
+  ],
+  "ejercicios": [
+    {
+      "id": "d6-e01",
+      "tema": "entity-en-el-dominio",
+      "tipo": "test",
+      "concepto": "d6-dos-modelos",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "Un equipo anota el agregado `Pedido` con `@Entity` para ahorrarse el mapper. ¿Cuál de estos costes paga de verdad el dominio?",
+      "opciones": [
+        {
+          "texto": "Constructor vacío obligatorio: se puede crear un `Pedido` sin invariantes",
+          "correcta": true,
+          "porque": "Hibernate instancia con el constructor vacío y rellena por reflexión campos que ya no pueden ser `final`. JPA lo usa; alguien más lo acabará usando."
+        },
+        {
+          "texto": "Se pierde el dirty checking y hay que llamar siempre a `guardar`",
+          "porque": "Es al revés: ese es el precio de separar modelos. Con el dominio anotado, Hibernate sí detecta los cambios."
+        },
+        {
+          "texto": "Los tests unitarios de `Pedido` pasan a necesitar una base de datos arrancada",
+          "porque": "Un `Pedido` anotado se puede seguir instanciando en un test sin BD. Los costes son otros: constructor vacío, proxies y esquema acoplado."
+        },
+        {
+          "texto": "El puerto `PedidoRepository` tiene que mudarse a `infrastructure`",
+          "porque": "El puerto sigue siendo de la aplicación. Lo que cambia es que el dominio importa `jakarta.persistence`."
+        }
+      ],
+      "explicacion": "Anotar el dominio es una decisión pragmática legítima, pero no gratis: constructor vacío, campos no `final`, proxies y lazy loading, import de `jakarta.persistence` y esquema acoplado al modelo. Perder el dirty checking y mantener un mapper son los costes de la otra opción, la de separar."
+    },
+    {
+      "id": "d6-e02",
+      "tema": "cuando-compensa-hexagonal",
+      "tipo": "test",
+      "concepto": "d6-dos-modelos",
+      "dificultad": 2,
+      "enClase": true,
+      "examen": true,
+      "pregunta": "Te encargan un microservicio que es un CRUD de tarifas: apenas tiene reglas, lo mantienen dos personas y se retirará en unos meses. Según el criterio del curso, ¿qué decides para la persistencia y por qué?",
+      "opciones": [
+        {
+          "texto": "Anotar las entidades con JPA: casi no hay invariantes que proteger",
+          "correcta": true,
+          "porque": "Con poca lógica, equipo pequeño y vida corta, separar modelos sería sobreingeniería. El material añade que aquí quizá ni haga falta un hexágono."
+        },
+        {
+          "texto": "Anotar las entidades con JPA: con Spring Data separar nunca compensa",
+          "porque": "La decisión coincide, pero la razón es falsa: con un dominio rico o un esquema heredado el material recomienda separar. Es un criterio según el caso, no una regla fija."
+        },
+        {
+          "texto": "Separar con mapper manual: sin dos modelos no hay arquitectura hexagonal",
+          "porque": "Las dos escuelas son legítimas. Aquí pagarías dos clases y un mapper por concepto a cambio de nada: no hay dominio rico que aislar."
+        },
+        {
+          "texto": "Separar con mapper generado: deja la puerta abierta por si el servicio crece",
+          "porque": "Esa recomendación es para quien empieza rápido algo que va a durar. Este servicio se retira en unos meses: no hay puerta que dejar abierta."
+        }
+      ],
+      "explicacion": "Hexagonal no siempre es la respuesta. La tabla de decisión del material: CRUD con poca lógica, equipo pequeño y vida corta → anotar (o ni siquiera hexagonal); dominio rico con invariantes o esquema heredado → separar con mapper. Y si se anota, que sea a sabiendas y con la poca lógica que haya dentro de la entidad: lo que nunca compensa es quedarse a medias."
+    },
+    {
+      "id": "d6-e03",
+      "tipo": "clasificar",
+      "concepto": "d6-dos-modelos",
+      "dificultad": 2,
+      "enunciado": "Cada frase es una consecuencia de una de las dos formas de persistir `Pedido`. ¿De cuál?",
+      "categorias": [
+        {
+          "id": "separar",
+          "nombre": "Separar dominio y JPA con mapper"
+        },
+        {
+          "id": "anotar",
+          "nombre": "Anotar el dominio con `@Entity`"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Dos clases por concepto y un mapper donde se cuelan olvidos",
+          "categoria": "separar",
+          "porque": "Es el coste visible: `Pedido`, `PedidoJpaEntity` y el código que copia de una a otra."
+        },
+        {
+          "texto": "El agregado necesita un constructor vacío",
+          "categoria": "anotar",
+          "porque": "JPA lo exige, y con él se puede crear un `Pedido` sin invariantes."
+        },
+        {
+          "texto": "Hay que llamar a `guardar` siempre: nadie detecta los cambios",
+          "categoria": "separar",
+          "porque": "El `Pedido` de dominio no está gestionado por Hibernate: no hay dirty checking."
+        },
+        {
+          "texto": "Refactorizar el dominio obliga a migrar la base de datos",
+          "categoria": "anotar",
+          "porque": "El esquema queda acoplado al modelo, y al revés."
+        },
+        {
+          "texto": "Se puede renombrar una columna sin tocar `domain`",
+          "categoria": "separar",
+          "porque": "El cambio se absorbe en la entidad JPA y en el mapper."
+        },
+        {
+          "texto": "`pedido.getClass()` puede devolver un proxy de Hibernate",
+          "categoria": "anotar",
+          "porque": "Proxies y lazy loading entran en el dominio."
+        },
+        {
+          "texto": "El dominio conserva campos `final` y colecciones inmutables",
+          "categoria": "separar",
+          "porque": "Sin JPA en el dominio, Hibernate no necesita un constructor vacío ni campos que pueda rellenar por reflexión."
+        },
+        {
+          "texto": "ArchUnit protesta por un import de `jakarta.persistence`",
+          "categoria": "anotar",
+          "porque": "El dominio pasa a depender de infraestructura."
+        }
+      ],
+      "explicacion": "Separar cuesta código (dos clases, mapper, `guardar` explícito) y a cambio el dominio se diseña para el negocio y el esquema evoluciona por su cuenta. Anotar ahorra código y a cambio JPA condiciona el dominio: constructor vacío, proxies, import de infraestructura y esquema acoplado."
+    },
+    {
+      "id": "d6-e04",
+      "tipo": "dependencia",
+      "concepto": "d6-dos-modelos",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "dominio",
+        "nombre": "Pedido"
+      },
+      "relacion": "anota con",
+      "destino": {
+        "zona": "framework",
+        "nombre": "jakarta.persistence.Entity"
+      },
+      "permitida": false,
+      "explicacion": "La regla de dependencia dice que no: el dominio no conoce JPA, y `@Entity` va en `PedidoJpaEntity`, dentro del adaptador. Anotar el dominio lo «infecta» y es saltarse esa regla a sabiendas: el material solo lo admite como decisión pragmática consciente (CRUD sencillo, vida corta), y entonces la regla de ArchUnit necesita una excepción."
+    },
+    {
+      "id": "d6-e05",
+      "tema": "reconstituir-al-leer",
+      "tipo": "test",
+      "concepto": "d6-crear-reconstituir",
+      "dificultad": 1,
+      "enClase": true,
+      "examen": true,
+      "pregunta": "`PedidoPersistenceMapper` tiene que convertir una `PedidoJpaEntity` recién leída de la BD en un `Pedido` de dominio. ¿Cómo lo construye?",
+      "opciones": [
+        {
+          "texto": "Con `Pedido.reconstituir(...)`, sin reglas de alta ni eventos",
+          "correcta": true,
+          "porque": "Rehidratar no es un hecho de negocio: se restaura el estado tal cual estaba, versión incluida."
+        },
+        {
+          "texto": "Con `Pedido.crear(...)` y ajustando después el estado leído",
+          "porque": "`crear` aplica las reglas de alta y nace en BORRADOR con un id nuevo: cada lectura podría fallar con pedidos antiguos o disparar eventos fantasma."
+        },
+        {
+          "texto": "Con un constructor público vacío y un setter por cada columna",
+          "porque": "Eso permite fabricar pedidos sin invariantes desde cualquier sitio. El constructor es privado y solo lo usan las dos factorías."
+        },
+        {
+          "texto": "Con `Pedido.crear(...)` y vaciando luego `extraerEventos()`",
+          "porque": "Tapa un síntoma: se siguen ejecutando reglas de creación que no tocan al leer. Para eso existe una factoría distinta."
+        }
+      ],
+      "explicacion": "El agregado tiene dos puertas: `crear` para el alta de negocio (ahí nacen el id y los eventos que correspondan) y `reconstituir` para que el adaptador lo rehidrate desde persistencia. El constructor es privado. Crear y reconstituir son cosas distintas."
+    },
+    {
+      "id": "d6-e06",
+      "tipo": "huecos",
+      "concepto": "d6-crear-reconstituir",
+      "dificultad": 1,
+      "enunciado": "Completa la factoría de alta del agregado y el uso que hace el mapper de la otra factoría.",
+      "codigo": "// domain.model.Pedido\npublic static Pedido crear(ClienteId clienteId, Instant ahora) {\n    return new Pedido({{1}}, clienteId, List.of(),\n                      EstadoPedido.BORRADOR, ahora, null);\n}\n\n// infrastructure.adapter.out.persistence.PedidoPersistenceMapper\nPedido aDominio(PedidoJpaEntity e) {\n    return Pedido.{{2}}(new PedidoId(e.getId()),\n            new ClienteId(e.getClienteId()), lineasDe(e),\n            EstadoPedido.valueOf(e.getEstado()), e.getCreadoEn(),\n            e.getVersion());\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PedidoId.nuevo()",
+          "distractores": [
+            "null",
+            "jpa.siguienteId()",
+            "new PedidoId(0L)"
+          ],
+          "porque": "El id lo genera el dominio al crear: el agregado tiene identidad antes del `INSERT`."
+        },
+        "2": {
+          "correcta": "reconstituir",
+          "distractores": [
+            "crear",
+            "confirmar",
+            "nuevo"
+          ],
+          "porque": "Rehidratar no es un caso de negocio: no aplica reglas ni registra eventos."
+        }
+      },
+      "explicacion": "`crear` es el alta de negocio: genera el `PedidoId` en el dominio (un UUID) y el pedido nace en BORRADOR. `reconstituir` es para el adaptador: restaura id, estado y versión leídos de la BD sin ejecutar reglas ni registrar eventos."
+    },
+    {
+      "id": "d6-e07",
+      "tipo": "vf",
+      "concepto": "d6-crear-reconstituir",
+      "dificultad": 1,
+      "afirmacion": "Si el id lo genera la base de datos (columna autoincremental), un `Pedido` recién creado ya tiene identidad antes de guardarse y puede aparecer en eventos o en el outbox.",
+      "respuesta": false,
+      "explicacion": "Con identidad generada por la BD el agregado no tiene id hasta que se guarda: no puede emitir eventos ni referenciarse antes del `INSERT`, y `guardar` tendría que devolver el pedido «con id». Por eso `PedidoId.nuevo()` crea un UUID en el dominio."
+    },
+    {
+      "id": "d6-e08",
+      "tipo": "cazar",
+      "concepto": "d6-crear-reconstituir",
+      "dificultad": 2,
+      "enunciado": "Este mapper (simplificado, sin líneas) rehidrata pedidos leídos de la BD. Marca las líneas que rompen la regla «crear no es reconstituir».",
+      "contexto": "infrastructure/adapter/out/persistence/PedidoPersistenceMapper.java",
+      "codigo": "@Component\nclass PedidoPersistenceMapper {\n\n    Pedido aDominio(PedidoJpaEntity e) {\n        ClienteId cliente = new ClienteId(e.getClienteId());\n        Pedido pedido = Pedido.crear(cliente, e.getCreadoEn());\n        boolean confirmado = \"CONFIRMADO\".equals(e.getEstado());\n        if (confirmado) pedido.confirmar(Instant.now());\n        return pedido;\n    }\n\n    void copiarEn(Pedido pedido, PedidoJpaEntity entidad) {\n        entidad.setId(pedido.id().valor());\n        entidad.setClienteId(pedido.clienteId().valor());\n        entidad.setEstado(pedido.estado().name());\n        entidad.setCreadoEn(pedido.creadoEn());\n    }\n}",
+      "culpables": [
+        {
+          "linea": 6,
+          "porque": "Rehidrata con la factoría de negocio: aplica las reglas de alta y genera un `PedidoId` nuevo, así que el pedido leído ni siquiera conserva su identidad."
+        },
+        {
+          "linea": 8,
+          "porque": "Reejecuta una transición de negocio al leer: vuelve a pasar por sus reglas (que pueden fallar) y registra un `PedidoConfirmado` fantasma en cada lectura, con la hora actual."
+        }
+      ],
+      "explicacion": "Leer de la base de datos no es un hecho de negocio. El mapper debe llamar a `Pedido.reconstituir(...)` con el id, el estado y la versión leídos, sin pasar por `crear` ni por los métodos de negocio. Escribir (`copiarEn`) sí es copiar campo a campo: ahí no hay nada que objetar."
+    },
+    {
+      "id": "d6-e09",
+      "tipo": "ordenar",
+      "concepto": "d6-agregado-entero",
+      "dificultad": 1,
+      "enunciado": "Llega `POST /pedidos/42/lineas`. Ordena el viaje hasta que la línea queda guardada.",
+      "pasos": [
+        "`PedidoController` traduce la petición a un comando y llama a `AnadirLineaUseCase`",
+        "`AnadirLineaService` pide el pedido al puerto con `PedidoRepository.buscarPorId`",
+        "`PedidoPersistenceAdapter` carga la `PedidoJpaEntity` con todas sus líneas",
+        "El mapper la convierte en un `Pedido` con `Pedido.reconstituir(...)`",
+        "El servicio llama a `pedido.anadirLinea(...)`, que comprueba que sigue en BORRADOR",
+        "El servicio llama a `repository.guardar(pedido)` con el agregado entero",
+        "El adaptador copia el agregado sobre la entidad JPA, reemplaza sus líneas y la guarda"
+      ],
+      "explicacion": "El agregado viaja entero en los dos sentidos: se carga completo, la regla la aplica `Pedido` y se guarda completo con un `guardar` explícito. No hay `LineaPedidoRepository` ni un `insertarLinea` que esquive al agregado."
+    },
+    {
+      "id": "d6-e10",
+      "tipo": "multi",
+      "concepto": "d6-agregado-entero",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "¿Cuáles de estas tareas le corresponden a `PedidoPersistenceAdapter` (o a su mapper)?",
+      "opciones": [
+        {
+          "texto": "Traducir entre `Pedido` y `PedidoJpaEntity` en los dos sentidos",
+          "correcta": true,
+          "porque": "Es su razón de ser: un adaptador es un traductor entre el dominio y la tecnología."
+        },
+        {
+          "texto": "Cargar el agregado completo, líneas incluidas, con `join fetch`",
+          "correcta": true,
+          "porque": "El dominio no sabe de sesiones ni de carga perezosa: el adaptador entrega el agregado entero."
+        },
+        {
+          "texto": "Comparar la versión que trae el `Pedido` con la de la BD al guardar",
+          "correcta": true,
+          "porque": "Es un detalle de persistencia: el mapper comprueba que la versión que trae el agregado sigue siendo la de la fila y, si no, lanza `ConflictoDeConcurrenciaException`."
+        },
+        {
+          "texto": "Rechazar que se cancele un pedido que ya está ENVIADO",
+          "porque": "Es una regla de negocio: vive en `Pedido.cancelar()`. En un adaptador no hay negocio, solo mapeo."
+        },
+        {
+          "texto": "Abrir y cerrar una transacción propia en cada `guardar`",
+          "porque": "El límite transaccional es el caso de uso. Con una transacción por `guardar`, pedido y evento dejarían de confirmarse juntos."
+        },
+        {
+          "texto": "Ofrecer `actualizarEstado(id, estado)` para no cargar el agregado",
+          "porque": "Es un `UPDATE` que se salta las invariantes: nadie comprobaría si la transición de estado es válida."
+        }
+      ],
+      "explicacion": "El adaptador de persistencia traduce, carga el agregado entero y se ocupa de los detalles técnicos (join fetch, versión). No decide reglas de negocio, no marca el límite transaccional y no ofrece atajos que esquiven al agregado."
+    },
+    {
+      "id": "d6-e11",
+      "tipo": "vf",
+      "concepto": "d6-agregado-entero",
+      "dificultad": 1,
+      "afirmacion": "En un proyecto hexagonal conviene dejar activado `spring.jpa.open-in-view`, porque mantiene la sesión abierta hasta pintar la respuesta y así se evita la `LazyInitializationException`.",
+      "respuesta": false,
+      "explicacion": "Se desactiva siempre. Mantener la sesión hasta la vista esconde consultas en el controlador, provoca N+1 y retiene conexiones. El arreglo correcto es que el adaptador cargue el agregado completo de forma explícita; y si es demasiado grande para cargarlo entero, lo que falla es el diseño del agregado."
+    },
+    {
+      "id": "d6-e12",
+      "tipo": "ordenar",
+      "concepto": "d6-esquema-y-version",
+      "dificultad": 2,
+      "enunciado": "Luis y Ana trabajan sobre el pedido 42. Ordena lo que ocurre desde que Luis lo consulta hasta que su confirmación tardía es rechazada.",
+      "pasos": [
+        "Luis hace `GET /pedidos/42` y recibe la cabecera `ETag: \"3\"`",
+        "Mientras Luis mira la pantalla, Ana añade una línea: la versión en BD pasa a 4",
+        "Luis envía `POST /pedidos/42/confirmar` con `If-Match: \"3\"`",
+        "El controlador crea el `ConfirmarPedidoCommand` con la versión esperada 3",
+        "El servicio carga el pedido, ve que su versión es 4 y lanza `ConflictoDeConcurrenciaException`",
+        "El `ControllerAdvice` traduce la excepción a **409 Conflict**"
+      ],
+      "explicacion": "La versión que importa es la que leyó el usuario, y viaja como dato opaco: `ETag` al leer, `If-Match` al modificar, campo del comando, comparación con la versión del agregado cargado y, si difiere, una excepción que la API traduce a 409. El dominio no sabe qué es un ETag ni qué es `@Version`."
+    },
+    {
+      "id": "d6-e13",
+      "tipo": "test",
+      "concepto": "d6-esquema-y-version",
+      "dificultad": 3,
+      "pregunta": "Ana y Luis cargan el pedido 42 en versión 3. Ana confirma. Dos minutos después Luis, con su copia antigua, cancela. El proyecto separa `Pedido` de `PedidoJpaEntity`, que lleva `@Version`. ¿Qué hace falta para que la cancelación de Luis sea rechazada?",
+      "opciones": [
+        {
+          "texto": "Que la versión leída por Luis viaje con su petición y se compare con la actual",
+          "correcta": true,
+          "porque": "La versión que leyó Luis (3) tiene que llegar hasta la modificación para chocar con la actual (4). Viaja como dato opaco (`ETag`/`If-Match`, comando, `Long version` de `Pedido`) y la diferencia acaba en un 409."
+        },
+        {
+          "texto": "Nada más: con `@Version` en la entidad JPA, Hibernate ya lo detecta",
+          "porque": "El adaptador hace `findById`, copia y `save` en la misma transacción: la entidad siempre trae la versión más reciente. `@Version` solo cubre el hueco entre ese `SELECT` y su `UPDATE`."
+        },
+        {
+          "texto": "Abrir la transacción en el controlador para que abarque la lectura y la escritura",
+          "porque": "Son dos peticiones HTTP separadas por minutos: ninguna transacción las abraza, y el límite transaccional es el caso de uso."
+        },
+        {
+          "texto": "Subir el aislamiento de la transacción del caso de uso a SERIALIZABLE",
+          "porque": "El aislamiento protege de transacciones simultáneas. La de Ana terminó hace dos minutos: para la BD no hay conflicto."
+        }
+      ],
+      "explicacion": "Con modelos separados, `@Version` por sí sola no protege entre peticiones. Hacen falta las dos cosas: la versión que leyó el usuario, transportada como dato opaco y comparada explícitamente con la actual (cubre «leí la v3 hace dos minutos»), y `@Version` (cubre dos transacciones simultáneas). El resultado para Luis es un 409."
+    },
+    {
+      "id": "d6-e14",
+      "tipo": "clasificar",
+      "concepto": "d6-esquema-y-version",
+      "dificultad": 2,
+      "enunciado": "¿En qué zona del proyecto vive cada una de estas piezas que aparecen al endurecer la persistencia?",
+      "categorias": [
+        {
+          "id": "dom",
+          "nombre": "domain"
+        },
+        {
+          "id": "app",
+          "nombre": "application"
+        },
+        {
+          "id": "inf",
+          "nombre": "infrastructure"
+        }
+      ],
+      "items": [
+        {
+          "texto": "El campo `Long version` que `Pedido` transporta sin interpretarlo",
+          "categoria": "dom",
+          "porque": "Es un dato opaco del agregado: ni anotación ni lógica de JPA."
+        },
+        {
+          "texto": "La factoría `Pedido.reconstituir(...)`",
+          "categoria": "dom",
+          "porque": "Es del agregado, aunque quien la llama es el mapper del adaptador."
+        },
+        {
+          "texto": "La jerarquía `EspecificacionPedido`: criterios de búsqueda en lenguaje de negocio",
+          "categoria": "dom",
+          "porque": "Un criterio de selección de negocio, en Java puro."
+        },
+        {
+          "texto": "El puerto `PedidoLecturas`",
+          "categoria": "app",
+          "porque": "Puerto de salida del lado de lectura: lo define la aplicación."
+        },
+        {
+          "texto": "El tipo `PaginaDe<T>` que devuelve el puerto de lecturas, sin nada de Spring",
+          "categoria": "app",
+          "porque": "Un `record` propio para no depender de `Page` de Spring Data."
+        },
+        {
+          "texto": "El puerto `EjecutorTransaccional`",
+          "categoria": "app",
+          "porque": "La aplicación decide qué es atómico y lo expresa con un puerto propio."
+        },
+        {
+          "texto": "La anotación `@Version`",
+          "categoria": "inf",
+          "porque": "Va en `PedidoJpaEntity`, dentro del adaptador de persistencia."
+        },
+        {
+          "texto": "El script `V2__anadir_version_a_pedidos.sql`",
+          "categoria": "inf",
+          "porque": "Las migraciones de Flyway son infraestructura pura."
+        },
+        {
+          "texto": "La consulta con `left join fetch p.lineas`",
+          "categoria": "inf",
+          "porque": "Cargar el agregado completo es trabajo del adaptador."
+        },
+        {
+          "texto": "El decorador `ConfirmarPedidoTransaccional`, que abre la transacción de Spring alrededor del caso de uso",
+          "categoria": "inf",
+          "porque": "Vive en `infrastructure.config` y añade la transacción desde fuera."
+        }
+      ],
+      "explicacion": "El dominio solo lleva lo que es suyo: factorías, la versión como dato opaco y los criterios de negocio. La aplicación define contratos propios y sin framework (puertos, `PaginaDe`). Todo lo que nombra JPA, SQL, Flyway o Spring vive en infraestructura."
+    },
+    {
+      "id": "d6-e15",
+      "tipo": "emparejar",
+      "concepto": "d6-repository-vs-dao",
+      "dificultad": 1,
+      "enunciado": "Une cada patrón de acceso a datos con lo que lo define.",
+      "pares": [
+        {
+          "izq": "Repository",
+          "der": "Colección de agregados en lenguaje de dominio: el puerto de salida natural"
+        },
+        {
+          "izq": "DAO",
+          "der": "Interfaz por entidad persistente, con CRUD y consultas a demanda"
+        },
+        {
+          "izq": "Active Record",
+          "der": "El propio objeto de dominio sabe guardarse: datos, lógica y SQL juntos"
+        },
+        {
+          "izq": "Table Data Gateway",
+          "der": "Un objeto por tabla que encapsula el SQL y devuelve filas o mapas"
+        }
+      ],
+      "explicacion": "Repository trabaja con agregados y habla el lenguaje del dominio: es el puerto. DAO y Table Data Gateway trabajan con tablas y viven dentro del adaptador como detalle (Spring Data, `JdbcClient`). Active Record se evita en hexagonal porque el dominio dependería de la base de datos."
+    },
+    {
+      "id": "d6-e16",
+      "tipo": "test",
+      "concepto": "d6-repository-vs-dao",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "En el proyecto existe `interface PedidoJpaRepository extends JpaRepository<PedidoJpaEntity, UUID>`. ¿Qué papel juega en el hexágono?",
+      "opciones": [
+        {
+          "texto": "Es un DAO: un detalle interno del adaptador de persistencia",
+          "correcta": true,
+          "porque": "Trabaja con `PedidoJpaEntity`, no con el agregado. Solo lo usa `PedidoPersistenceAdapter`."
+        },
+        {
+          "texto": "Es el Repository de Evans, y por eso lo inyectan los casos de uso",
+          "porque": "Se llama «Repository», pero no devuelve agregados de dominio. El de Evans es el puerto `PedidoRepository`."
+        },
+        {
+          "texto": "Es un puerto de salida, porque es una interfaz y no una clase",
+          "porque": "Ser interfaz no lo convierte en puerto: no lo define la aplicación ni habla lenguaje de negocio; extiende un tipo de Spring Data."
+        },
+        {
+          "texto": "Es un Active Record, porque Spring genera el SQL por nosotros",
+          "porque": "En Active Record es el objeto de dominio quien se guarda a sí mismo. Aquí `Pedido` no sabe nada de persistencia."
+        }
+      ],
+      "explicacion": "No te fíes del nombre. El repositorio en el sentido de DDD es el puerto `PedidoRepository` (`buscarPorId`, `guardar`), definido por la aplicación con tipos de dominio. `PedidoJpaRepository` es acceso técnico a una tabla y queda encerrado en el adaptador."
+    },
+    {
+      "id": "d6-e17",
+      "tipo": "cazar",
+      "concepto": "d6-repository-vs-dao",
+      "dificultad": 2,
+      "enunciado": "Este es el puerto de salida de persistencia. Marca las líneas que lo convierten en un volcado de la base de datos.",
+      "contexto": "application/port/out/PedidoRepository.java",
+      "codigo": "package com.curso.pedidos.application.port.out;\n\nimport com.curso.pedidos.domain.model.EstadoPedido;\nimport com.curso.pedidos.domain.model.Pedido;\nimport com.curso.pedidos.domain.model.PedidoId;\nimport java.util.Optional;\nimport org.springframework.data.domain.Page;\n\npublic interface PedidoRepository {\n\n    Optional<Pedido> buscarPorId(PedidoId id);\n\n    void guardar(Pedido pedido);\n\n    void actualizarEstado(PedidoId id, EstadoPedido estado);\n\n    Page<Pedido> buscarPorEstado(EstadoPedido estado, int pagina);\n}",
+      "culpables": [
+        {
+          "linea": 7,
+          "porque": "El puerto importa Spring Data: la capa de aplicación deja de ser independiente del framework."
+        },
+        {
+          "linea": 15,
+          "porque": "Un `UPDATE` de estado que se salta el agregado: nadie comprueba que la transición sea válida."
+        },
+        {
+          "linea": 17,
+          "porque": "`Page` se filtra por el contrato hasta el servicio y el controlador. Un listado paginado va por el lado de lectura, con un `PaginaDe` propio."
+        }
+      ],
+      "explicacion": "Un puerto de repositorio habla de agregados: cargar uno, guardarlo entero. Cuando empieza a importar Spring Data, a ofrecer `UPDATE`s parciales o a devolver páginas para una pantalla, ha dejado de ser una colección de agregados."
+    },
+    {
+      "id": "d6-e18",
+      "tipo": "huecos",
+      "concepto": "d6-specification",
+      "dificultad": 2,
+      "enunciado": "Completa las tres piezas de una especificación de negocio: dónde se define, con qué tipo la recibe el puerto y cómo la usa el repositorio en memoria de los tests.",
+      "codigo": "package com.curso.pedidos.{{1}}.model.spec;\n\npublic record EnEstado(EstadoPedido estado) implements EspecificacionPedido {\n    public boolean seCumple(Pedido p) { return p.estado() == estado; }\n}\n\n// application.port.out.PedidoRepository\npublic interface PedidoRepository {\n    Optional<Pedido> buscarPorId(PedidoId id);\n    void guardar(Pedido pedido);\n    List<Pedido> buscarQueCumplan({{2}} spec);\n}\n\n// test: PedidoRepositoryEnMemoria.buscarQueCumplan(spec)\nreturn pedidos.values().stream().filter({{3}}).toList();",
+      "huecos": {
+        "1": {
+          "correcta": "domain",
+          "distractores": [
+            "application",
+            "infrastructure"
+          ],
+          "porque": "El criterio es una regla de negocio en Java puro."
+        },
+        "2": {
+          "correcta": "EspecificacionPedido",
+          "distractores": [
+            "Specification",
+            "CriteriaBuilder",
+            "String sqlWhere"
+          ],
+          "porque": "El puerto habla con tipos de dominio, no con los de Spring Data o JPA Criteria."
+        },
+        "3": {
+          "correcta": "spec::seCumple",
+          "distractores": [
+            "TraductorEspecificaciones.aJpa(spec)",
+            "spec::toPredicate",
+            "p -> true"
+          ],
+          "porque": "En memoria no hay nada que traducir: la propia especificación evalúa cada pedido."
+        }
+      },
+      "explicacion": "El criterio es de negocio, así que se define en el dominio y el puerto lo recibe con ese tipo. Solo el adaptador JPA necesita traducirlo a SQL; el repositorio en memoria lo evalúa tal cual con `seCumple`, sin Spring ni base de datos."
+    },
+    {
+      "id": "d6-e19",
+      "tipo": "dependencia",
+      "concepto": "d6-specification",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "TraductorEspecificaciones"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "dominio",
+        "nombre": "EspecificacionPedido"
+      },
+      "permitida": true,
+      "explicacion": "El adaptador puede conocer el dominio: lo necesita para traducir. `TraductorEspecificaciones` recibe una `EspecificacionPedido` y devuelve una `Specification` de Spring Data. La flecha prohibida es la contraria: que el dominio o el puerto nombren el tipo de Spring."
+    },
+    {
+      "id": "d6-e20",
+      "tipo": "vf",
+      "concepto": "d6-specification",
+      "dificultad": 2,
+      "afirmacion": "Si el puerto `PedidoRepository` declara un método que recibe la `Specification` de Spring Data sobre `PedidoJpaEntity`, la aplicación sigue siendo independiente de JPA, porque `Specification` es solo una interfaz.",
+      "respuesta": false,
+      "explicacion": "El puerto quedaría atado a JPA Criteria y a la entidad JPA, y el repositorio en memoria de los tests ya no podría implementarlo sin más. La versión del curso cuesta más código (especificación en el dominio y un traductor en el adaptador) y a cambio el puerto sigue hablando lenguaje de negocio."
+    },
+    {
+      "id": "d6-e21",
+      "tipo": "test",
+      "concepto": "d6-cqrs-ligero",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "La pantalla «Mis pedidos» lista 50 pedidos con fecha, estado, total y número de líneas. ¿Cómo la resuelve el CQRS ligero del curso?",
+      "opciones": [
+        {
+          "texto": "Con SQL directo que devuelve `PedidoResumenView`, sin agregados",
+          "correcta": true,
+          "porque": "Un listado no modifica nada: no hay invariantes que proteger. Un adaptador de lectura con `JdbcClient` calcula el resumen en SQL."
+        },
+        {
+          "texto": "Cargando los 50 `Pedido` por `PedidoRepository` y mapeándolos a DTO",
+          "porque": "Funciona, pero es lento (N+1, doble mapeo) e inútil: el agregado existe para proteger invariantes al modificar."
+        },
+        {
+          "texto": "Con una segunda base de datos de lectura sincronizada por eventos",
+          "porque": "Eso es CQRS completo, con mucha más complejidad. La versión ligera usa la misma base de datos y dos caminos."
+        },
+        {
+          "texto": "Añadiendo a `Pedido` los getters que pide la pantalla y devolviéndolo",
+          "porque": "Añadir getters al dominio «para la vista» es justo la señal de que la consulta debe ir por el lado de lectura."
+        }
+      ],
+      "explicacion": "Escribe por el dominio, lee por el camino más corto. Las lecturas no rompen invariantes, así que pueden saltarse el agregado: puerto `ConsultarPedidoQuery`, vista plana y SQL en un adaptador. Misma base de datos, dos caminos."
+    },
+    {
+      "id": "d6-e22",
+      "tipo": "multi",
+      "concepto": "d6-cqrs-ligero",
+      "dificultad": 2,
+      "pregunta": "¿Cuáles de estas necesidades encajan en el lado de lectura (CQRS ligero), sin pasar por el agregado `Pedido`?",
+      "opciones": [
+        {
+          "texto": "El listado paginado de pedidos del back-office",
+          "correcta": true,
+          "porque": "Solo muestra datos: va directo a SQL y devuelve una vista."
+        },
+        {
+          "texto": "Un dashboard que combina datos de pedidos y de clientes",
+          "correcta": true,
+          "porque": "Combinar varios agregados para una pantalla es una de las señales claras."
+        },
+        {
+          "texto": "El informe mensual de ventas",
+          "correcta": true,
+          "porque": "Informes y búsquedas no modifican nada: no hay invariantes en juego."
+        },
+        {
+          "texto": "Comprobar si hay stock justo antes de reservarlo",
+          "porque": "La lectura decide una escritura: va por el agregado, dentro de la transacción. Una vista puede estar desfasada."
+        },
+        {
+          "texto": "El job que cancela los pedidos impagados desde hace 48 horas",
+          "porque": "Modifica: busca con la especificación, carga cada agregado y llama a `cancelar()`, que comprueba las invariantes."
+        }
+      ],
+      "explicacion": "La pregunta que decide es si la lectura sirve para mostrar o para decidir. Mostrar (listados, informes, dashboards) va por el camino corto. Decidir o modificar va por el agregado dentro de la transacción, porque una vista de lectura puede estar desfasada."
+    },
+    {
+      "id": "d6-e23",
+      "tipo": "dependencia",
+      "concepto": "d6-cqrs-ligero",
+      "dificultad": 1,
+      "origen": {
+        "zona": "puerto-in",
+        "nombre": "ConsultarPedidoQuery"
+      },
+      "relacion": "importa",
+      "destino": {
+        "zona": "framework",
+        "nombre": "org.springframework.data.domain.Page"
+      },
+      "permitida": false,
+      "explicacion": "Si el puerto devuelve `Page`, la capa de aplicación depende de Spring Data y el contrato cambia el día que la lectura salga de otra fuente. `PaginaDe<T>` es un `record` propio de diez líneas, sin dependencias."
+    },
+    {
+      "id": "d6-e24",
+      "tipo": "test",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "En el caso de uso `ConfirmarPedido` (cargar el pedido, confirmarlo, guardarlo y apuntar el evento), ¿dónde debe abrirse y cerrarse la transacción?",
+      "opciones": [
+        {
+          "texto": "En el servicio de aplicación que implementa el caso de uso",
+          "correcta": true,
+          "porque": "Es la unidad de trabajo de negocio: todo lo que hace debe confirmarse junto o revertirse junto."
+        },
+        {
+          "texto": "En `PedidoController`, para cubrir la petición HTTP completa",
+          "porque": "Un controlador puede llamar a varios casos de uso o a ninguno, y mezclaría HTTP con transacciones."
+        },
+        {
+          "texto": "En `PedidoPersistenceAdapter`, en cada llamada a `guardar`",
+          "porque": "Cada `guardar` sería su propia transacción: el pedido podría quedar confirmado sin su evento."
+        },
+        {
+          "texto": "En `Pedido.confirmar()`, que es donde cambia el estado",
+          "porque": "El dominio no sabe que existe una base de datos."
+        }
+      ],
+      "explicacion": "La transacción abraza al caso de uso, no al repositorio. El caso de uso es la unidad de trabajo de negocio; ni el controlador (HTTP), ni el adaptador (cada `guardar` por separado), ni el dominio (no conoce la BD) son el sitio."
+    },
+    {
+      "id": "d6-e25",
+      "tipo": "test",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 3,
+      "pregunta": "Un equipo que usa Spring y no piensa abandonarlo quiere anotar `ConfirmarPedidoService.ejecutar` con `@Transactional`. El bean se crea con `@Bean` en `BeanConfiguration`. ¿Qué dice el material?",
+      "opciones": [
+        {
+          "texto": "Es válido y funciona; el coste es que `application` importa Spring",
+          "correcta": true,
+          "porque": "Es la opción pragmática. El proxy transaccional se aplica a cualquier bean del contexto, y la regla de ArchUnit necesitará una excepción."
+        },
+        {
+          "texto": "Es válido, pero no funcionará: sin `@Service` no hay proxy transaccional",
+          "porque": "El proxy se aplica a cualquier bean del contexto, también a los declarados con `@Bean`."
+        },
+        {
+          "texto": "No es válido: cualquier import de Spring en `application` rompe el hexágono",
+          "porque": "El material no lo prohíbe: lo presenta como un coste conocido que muchos equipos aceptan."
+        },
+        {
+          "texto": "Es válido, pero es más seguro anotar `PedidoPersistenceAdapter.guardar`",
+          "porque": "Al revés: eso parte el caso de uso en varias transacciones y deja de ser atómico."
+        }
+      ],
+      "explicacion": "Dónde colocar la transacción tiene tres respuestas válidas: `@Transactional` en el servicio (pragmática; la aplicación importa Spring), un decorador en la configuración (aplicación limpia) o el puerto `EjecutorTransaccional` (límite explícito y varias transacciones por caso de uso). Lo que no cambia es que el límite es el caso de uso."
+    },
+    {
+      "id": "d6-e26",
+      "tipo": "test",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 2,
+      "pregunta": "Al confirmar un pedido hay que reservar stock (agregado `Producto`) y sumar puntos de fidelidad (agregado `Cliente`). ¿Qué propone la regla «un agregado por transacción»?",
+      "opciones": [
+        {
+          "texto": "Confirmar y emitir `PedidoConfirmado`; stock y puntos reaccionan después",
+          "correcta": true,
+          "porque": "Otros casos de uso, disparados por el evento, reservan stock y suman puntos, cada uno en su transacción."
+        },
+        {
+          "texto": "Modificar los tres agregados dentro de la misma transacción del caso de uso",
+          "porque": "Bloqueos en cadena y transacciones largas: el mismo producto está en miles de pedidos. Solo se justifica si el negocio exige consistencia inmediata, y documentándolo."
+        },
+        {
+          "texto": "Encadenar tres `REQUIRES_NEW` desde `ConfirmarPedidoService`",
+          "porque": "Varias conexiones retenidas a la vez y ninguna garantía de que todas terminen: si la tercera falla, las dos primeras ya hicieron commit."
+        },
+        {
+          "texto": "Que `Pedido.confirmar()` invoque a `Producto` y a `Cliente` directamente",
+          "porque": "Un agregado no modifica a otros: protege sus propias invariantes y registra lo que ha ocurrido."
+        }
+      ],
+      "explicacion": "Una transacción modifica un solo agregado; los demás se actualizan por consistencia eventual a partir del evento. Así las transacciones son cortas, no hay bloqueos en cadena y, si mañana `Producto` vive en otro servicio, el caso de uso no hay que reescribirlo."
+    },
+    {
+      "id": "d6-e27",
+      "tipo": "clasificar",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 3,
+      "enunciado": "El material da tres formas correctas de colocar la transacción. ¿A cuál corresponde cada rasgo?",
+      "categorias": [
+        {
+          "id": "a",
+          "nombre": "`@Transactional` en el servicio"
+        },
+        {
+          "id": "b",
+          "nombre": "Decorador en la configuración"
+        },
+        {
+          "id": "c",
+          "nombre": "Puerto `EjecutorTransaccional`"
+        }
+      ],
+      "items": [
+        {
+          "texto": "La capa de aplicación importa `org.springframework.transaction`",
+          "categoria": "a"
+        },
+        {
+          "texto": "No añade ni una clase: basta la anotación",
+          "categoria": "a"
+        },
+        {
+          "texto": "La regla ArchUnit «aplicación sin Spring» necesita una excepción",
+          "categoria": "a"
+        },
+        {
+          "texto": "Una clase de `infrastructure.config` envuelve cada caso de uso",
+          "categoria": "b"
+        },
+        {
+          "texto": "El código del servicio no menciona las transacciones de ningún modo",
+          "categoria": "b",
+          "porque": "En A lleva la anotación y en C llama a `tx.enTransaccion`; solo con el decorador el servicio no sabe nada."
+        },
+        {
+          "texto": "Un mismo caso de uso puede abrir dos transacciones y dejar un tramo fuera",
+          "categoria": "c",
+          "porque": "Es lo que necesita `PagarPedido`: tx corta, llamada externa, tx corta."
+        },
+        {
+          "texto": "El test unitario usa un fake que ejecuta el bloque y cuenta transacciones",
+          "categoria": "c"
+        },
+        {
+          "texto": "El límite se lee en el código del servicio, sin anotaciones ni proxies",
+          "categoria": "c"
+        }
+      ],
+      "explicacion": "A es la más barata y la aplicación la paga con un import de Spring. B deja la aplicación limpia y sin saber de transacciones, a costa de un decorador por caso de uso. C hace explícito el límite con un puerto propio y es la única con control fino. El material considera válidas las tres."
+    },
+    {
+      "id": "d6-e28",
+      "tipo": "cazar",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 3,
+      "enClase": true,
+      "enunciado": "Marca las líneas de este adaptador de persistencia que no le corresponden a un adaptador.",
+      "contexto": "infrastructure/adapter/out/persistence/PedidoPersistenceAdapter.java",
+      "codigo": "@Component\nclass PedidoPersistenceAdapter implements PedidoRepository {\n\n    private final PedidoJpaRepository jpa;\n    private final PedidoPersistenceMapper mapper;\n\n    PedidoPersistenceAdapter(PedidoJpaRepository jpa,\n                             PedidoPersistenceMapper mapper) {\n        this.jpa = jpa;\n        this.mapper = mapper;\n    }\n\n    @Override\n    public Optional<Pedido> buscarPorId(PedidoId id) {\n        return jpa.findConLineasById(id.valor()).map(mapper::aDominio);\n    }\n\n    @Override\n    @Transactional(propagation = Propagation.REQUIRES_NEW)\n    public void guardar(Pedido pedido) {\n        if (pedido.estado() == EstadoPedido.ENVIADO) return;\n        PedidoJpaEntity entidad = jpa.findById(pedido.id().valor())\n                .orElseGet(PedidoJpaEntity::new);\n        mapper.copiarEn(pedido, entidad);\n        jpa.save(entidad);\n    }\n}",
+      "culpables": [
+        {
+          "linea": 19,
+          "porque": "Cada `guardar` abre su propia transacción: el caso de uso deja de ser atómico y pedido y evento pueden confirmarse por separado. El límite lo marca el caso de uso."
+        },
+        {
+          "linea": 21,
+          "porque": "Regla de negocio escondida en un adaptador («los enviados no se tocan»). En un adaptador solo hay traducción; las reglas viven en `Pedido`."
+        }
+      ],
+      "explicacion": "Un adaptador de salida traduce y nada más. No decide dónde empieza o acaba la transacción (como mucho exige que ya exista una, con `MANDATORY`) ni filtra por reglas de negocio. Las dos cosas pasan desapercibidas en una revisión y rompen la atomicidad y las invariantes."
+    },
+    {
+      "id": "d6-e29",
+      "tipo": "huecos",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 1,
+      "enunciado": "Completa las dependencias del caso de uso en la variante con puerto de transacción propio. ¿Qué tipo se inyecta en cada campo?",
+      "codigo": "public class ConfirmarPedidoService implements ConfirmarPedidoUseCase {\n\n    private final {{1}} repository;\n    private final {{2}} publicador;\n    private final {{3}} tx;\n    private final Clock clock;\n\n    @Override\n    public void ejecutar(ConfirmarPedidoCommand cmd) {\n        tx.enTransaccion(() -> {\n            Pedido pedido = repository.buscarPorId(cmd.pedidoId())\n                    .orElseThrow(() ->\n                            new PedidoNoEncontradoException(cmd.pedidoId()));\n            pedido.confirmar(clock.instant());\n            repository.guardar(pedido);\n            publicador.publicar(pedido.extraerEventos());\n        });\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PedidoRepository",
+          "distractores": [
+            "PedidoJpaRepository",
+            "PedidoPersistenceAdapter",
+            "JdbcClient"
+          ],
+          "porque": "El puerto de salida, no el DAO de Spring Data ni el adaptador concreto."
+        },
+        "2": {
+          "correcta": "PublicadorDeEventos",
+          "distractores": [
+            "ApplicationEventPublisher",
+            "KafkaTemplate",
+            "OutboxRelay"
+          ],
+          "porque": "El servicio no sabe si detrás hay eventos de Spring, Kafka o un outbox."
+        },
+        "3": {
+          "correcta": "EjecutorTransaccional",
+          "distractores": [
+            "TransactionTemplate",
+            "PlatformTransactionManager",
+            "EntityManager"
+          ],
+          "porque": "Un puerto propio: el adaptador lo implementa con `TransactionTemplate`."
+        }
+      },
+      "explicacion": "El servicio de aplicación solo conoce puertos: `PedidoRepository`, `PublicadorDeEventos` y `EjecutorTransaccional`. Ningún tipo de Spring, JPA o Kafka. Así el límite transaccional queda explícito y el test unitario sustituye los tres por dobles escritos a mano."
+    },
+    {
+      "id": "d6-e30",
+      "tipo": "dependencia",
+      "concepto": "d6-limite-transaccional",
+      "dificultad": 1,
+      "origen": {
+        "zona": "adaptador-out",
+        "nombre": "SpringEjecutorTransaccionalAdapter"
+      },
+      "relacion": "implementa",
+      "destino": {
+        "zona": "puerto-out",
+        "nombre": "EjecutorTransaccional"
+      },
+      "permitida": true,
+      "explicacion": "La interfaz es de quien la necesita: la aplicación define `EjecutorTransaccional` en `application.port.out` y un adaptador la implementa con `TransactionTemplate`. La flecha va del adaptador al puerto, como en cualquier puerto de salida."
+    },
+    {
+      "id": "d6-e31",
+      "tipo": "test",
+      "concepto": "d6-trampas-transaccion",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "`ImportarPedidosService.importar()` recorre una lista y, por cada elemento, llama a `this.importarUno(cmd)`, un método público de la misma clase anotado con `@Transactional(propagation = REQUIRES_NEW)`. ¿Qué ocurre en producción?",
+      "opciones": [
+        {
+          "texto": "No se abre ninguna transacción nueva: la llamada no pasa por el proxy",
+          "correcta": true,
+          "porque": "Spring abre la transacción cuando la llamada atraviesa el proxy del bean. Una llamada a `this` va directa al objeto."
+        },
+        {
+          "texto": "Cada pedido se importa en su propia transacción, como dice la anotación",
+          "porque": "Es lo que parece al leer el código, y lo que pasaría si `importarUno` estuviera en otro bean."
+        },
+        {
+          "texto": "Spring falla al arrancar por una anotación transaccional mal colocada",
+          "porque": "No hay ningún aviso: compila, arranca y los tests unitarios pasan. Por eso es una trampa."
+        },
+        {
+          "texto": "Se abre la transacción, pero el commit se retrasa al final de `importar`",
+          "porque": "No llega a abrirse. Cada `importarUno` corre sin transacción, o dentro de la del llamador si la hay."
+        }
+      ],
+      "explicacion": "Es la trampa del self-invocation: `@Transactional` depende de un proxy y las llamadas internas no lo atraviesan. Arreglos: extraer el método a otro bean o usar el puerto `EjecutorTransaccional`, que abre la transacción de forma explícita y no depende de proxies."
+    },
+    {
+      "id": "d6-e32",
+      "tipo": "emparejar",
+      "concepto": "d6-trampas-transaccion",
+      "dificultad": 2,
+      "enunciado": "Une cada situación con la razón por la que la transacción no se comporta como esperabas.",
+      "pares": [
+        {
+          "izq": "`@Transactional` en un método `private`",
+          "der": "El bean tiene proxy, pero el proxy no puede interceptar ese método"
+        },
+        {
+          "izq": "El caso de uso lanza una excepción checked",
+          "der": "Por defecto no hay rollback: solo con `RuntimeException` y `Error`"
+        },
+        {
+          "izq": "El servicio se creó con `new`, fuera del contexto",
+          "der": "No es un bean de Spring: no hay ningún proxy que abra la transacción"
+        },
+        {
+          "izq": "`REQUIRES_NEW` con mucha carga",
+          "der": "Pide otra conexión con la primera retenida: se agota el pool"
+        },
+        {
+          "izq": "Probar un listener `AFTER_COMMIT` con `@DataJpaTest`",
+          "der": "El test revierte siempre: nunca llega a haber commit"
+        }
+      ],
+      "explicacion": "Casi todas las sorpresas con `@Transactional` vienen de lo mismo: quien abre la transacción es un proxy y hay llamadas que no lo atraviesan. Las otras son la regla de rollback por defecto, el coste real de `REQUIRES_NEW` (una segunda conexión) y los tests que nunca hacen commit."
+    },
+    {
+      "id": "d6-e33",
+      "tipo": "vf",
+      "concepto": "d6-trampas-transaccion",
+      "dificultad": 2,
+      "afirmacion": "Anotar `PedidoPersistenceAdapter` con propagación `MANDATORY` hace que `guardar` falle si se le llama sin que el caso de uso haya abierto antes una transacción.",
+      "respuesta": true,
+      "explicacion": "`MANDATORY` exige una transacción existente y lanza una excepción si no la hay. Es el «truco hexagonal» del material: el adaptador no abre transacciones, pero se niega a trabajar suelto, de modo que el olvido aparece en el primer test y no «a medias» en producción."
+    },
+    {
+      "id": "d6-e34",
+      "tipo": "test",
+      "concepto": "d6-eventos-de-dominio",
+      "dificultad": 1,
+      "examen": true,
+      "pregunta": "Al confirmar un pedido se produce el evento `PedidoConfirmado`. ¿Quién lo registra y quién lo publica?",
+      "opciones": [
+        {
+          "texto": "Lo registra `Pedido` al confirmarse; lo publica el servicio tras guardar",
+          "correcta": true,
+          "porque": "El agregado sabe qué ha ocurrido; el servicio de aplicación orquesta: guarda y entrega los eventos al puerto `PublicadorDeEventos`."
+        },
+        {
+          "texto": "Lo registra y lo publica `Pedido`, que recibe el `PublicadorDeEventos` al crearse",
+          "porque": "El dominio dependería de un puerto de la aplicación y sabría de publicación. El agregado solo acumula hechos."
+        },
+        {
+          "texto": "Lo crea y lo publica `ConfirmarPedidoService` después de `guardar`",
+          "porque": "El hecho de negocio lo decidiría el servicio y el agregado quedaría anémico: podría cambiar de estado sin dejar constancia."
+        },
+        {
+          "texto": "Lo publica `PedidoPersistenceAdapter` al ver que el estado cambió",
+          "porque": "Un adaptador de persistencia traduce y guarda; deducir hechos de negocio comparando columnas es lógica fuera de sitio."
+        }
+      ],
+      "explicacion": "El agregado registra, no publica: añade el evento a su lista cuando cambia de estado y no sabe de brokers ni de transacciones. El servicio de aplicación llama a `publicador.publicar(pedido.extraerEventos())` tras `guardar`, dentro de la misma transacción."
+    },
+    {
+      "id": "d6-e35",
+      "tipo": "cazar",
+      "concepto": "d6-eventos-de-dominio",
+      "dificultad": 2,
+      "enunciado": "Este agregado quiere avisar de que se ha confirmado. Marca las líneas que no pueden estar en el dominio.",
+      "contexto": "domain/model/Pedido.java",
+      "codigo": "package com.curso.pedidos.domain.model;\n\nimport com.curso.pedidos.application.port.out.PublicadorDeEventos;\nimport com.curso.pedidos.domain.event.EventoDeDominio;\nimport com.curso.pedidos.domain.event.PedidoConfirmado;\nimport com.curso.pedidos.domain.exception.PedidoException;\nimport java.time.Instant;\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic final class Pedido {\n\n    private final PedidoId id;\n    private final List<LineaPedido> lineas;\n    private final List<EventoDeDominio> eventos = new ArrayList<>();\n    private final PublicadorDeEventos publicador;\n    private EstadoPedido estado;\n\n    // constructor privado y factorías...\n\n    public void confirmar(Instant ahora) {\n        if (lineas.isEmpty()) {\n            throw new PedidoException(\"No se confirma un pedido vacío\");\n        }\n        estado = EstadoPedido.CONFIRMADO;\n        eventos.add(new PedidoConfirmado(id, ahora));\n        publicador.publicar(List.copyOf(eventos));\n    }\n}",
+      "culpables": [
+        {
+          "linea": 3,
+          "porque": "El dominio importa un puerto de la capa de aplicación: la dependencia apunta hacia fuera."
+        },
+        {
+          "linea": 16,
+          "porque": "El agregado guarda una referencia a un colaborador de salida: deja de ser un objeto de negocio puro y ya no se puede rehidratar sin él."
+        },
+        {
+          "linea": 27,
+          "porque": "El agregado publica en vez de registrar: el evento sale antes de guardar y fuera del control transaccional del caso de uso."
+        }
+      ],
+      "explicacion": "El agregado acumula sus eventos en una lista y expone `extraerEventos()`. Publicarlos es trabajo del servicio de aplicación, que lo hace tras `guardar` y dentro de la transacción. Un `Pedido` que publica se parece a un Active Record: negocio y salida al exterior en la misma clase."
+    },
+    {
+      "id": "d6-e36",
+      "tipo": "ordenar",
+      "concepto": "d6-eventos-de-dominio",
+      "dificultad": 2,
+      "enunciado": "Con Transactional Outbox, ordena lo que ocurre desde que arranca `ConfirmarPedido` hasta que Logística se entera.",
+      "pasos": [
+        "El servicio abre la transacción y carga el `Pedido`",
+        "`pedido.confirmar(...)` cambia el estado y registra `PedidoConfirmado`",
+        "`repository.guardar(pedido)` actualiza la tabla `pedidos`",
+        "`publicador.publicar(pedido.extraerEventos())` inserta una fila en `outbox`",
+        "Commit: el pedido y la fila del outbox se confirman a la vez",
+        "El `OutboxRelay` lee la fila pendiente, la envía a Kafka y la marca como publicada",
+        "El consumidor de Logística procesa el mensaje, comprobando antes que no es un duplicado"
+      ],
+      "explicacion": "El evento se escribe donde se escribe el cambio: misma base de datos, misma transacción, un solo commit. La publicación en el broker ocurre después y por separado. Si Kafka está caído, la fila espera; si el relay muere tras enviar y antes de marcar, el mensaje saldrá otra vez."
+    },
+    {
+      "id": "d6-e37",
+      "tipo": "test",
+      "concepto": "d6-outbox",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "¿Qué garantía ofrece el patrón Transactional Outbox sobre la entrega de un evento?",
+      "opciones": [
+        {
+          "texto": "El evento no se pierde si hay commit, pero puede llegar repetido",
+          "correcta": true,
+          "porque": "Entrega at-least-once: el relay puede publicar y morir antes de marcar la fila, y el mensaje saldrá otra vez."
+        },
+        {
+          "texto": "El evento llega exactamente una vez: ni se pierde ni se duplica nunca",
+          "porque": "El outbox no da exactly-once. Los duplicados existen y los resuelve el consumidor siendo idempotente."
+        },
+        {
+          "texto": "El evento llega al broker antes de que la base de datos haga commit",
+          "porque": "Al revés: primero se confirma la fila junto al cambio y después el relay la publica."
+        },
+        {
+          "texto": "El consumidor procesa el evento dentro de la transacción del productor",
+          "porque": "No hay transacción común entre servicios: el consumidor trabaja después, en la suya. Es consistencia eventual."
+        }
+      ],
+      "explicacion": "El outbox resuelve la escritura dual: evento y cambio de negocio van en la misma transacción de BD, así que o existen los dos o ninguno. A cambio la entrega es at-least-once. «Nunca se pierde» no es «llega una sola vez»."
+    },
+    {
+      "id": "d6-e38",
+      "tipo": "test",
+      "concepto": "d6-outbox",
+      "dificultad": 2,
+      "enClase": true,
+      "pregunta": "El adaptador `OutboxPublicadorDeEventosAdapter` construye el JSON del mensaje campo a campo (`pedidoId`, `ocurridoEn`) en lugar de serializar tal cual el `record` de dominio `PedidoConfirmado`. ¿Por qué?",
+      "opciones": [
+        {
+          "texto": "Porque el mensaje es un contrato público, ajeno al modelo interno",
+          "correcta": true,
+          "porque": "Si se serializa el `record`, renombrar un campo del dominio rompe a los consumidores. El adaptador traduce, como el controlador con sus DTO."
+        },
+        {
+          "texto": "Porque Jackson no sabe serializar un `record` sin anotarlo en el dominio",
+          "porque": "Sí sabe. No es una limitación técnica, sino una decisión sobre quién es dueño del contrato."
+        },
+        {
+          "texto": "Porque así el payload ocupa menos y el relay publica más rápido en Kafka",
+          "porque": "El motivo no es de rendimiento: es desacoplar el contrato externo del modelo interno."
+        },
+        {
+          "texto": "Porque el dominio tiene prohibido que sus eventos salgan del proceso",
+          "porque": "Los eventos de dominio sí salen, pero traducidos a un formato de mensaje estable que es responsabilidad del adaptador."
+        }
+      ],
+      "explicacion": "Un mismo tipo no debe hacer a la vez de modelo de dominio y de contrato externo: si lo hace, un cambio interno rompe el topic, igual que una entidad JPA devuelta por la API rompe la API al renombrar una columna. Los adaptadores son traductores en los dos sentidos."
+    },
+    {
+      "id": "d6-e39",
+      "tipo": "clasificar",
+      "concepto": "d6-outbox",
+      "dificultad": 3,
+      "enunciado": "Tres formas de implementar el puerto `PublicadorDeEventos`. ¿A cuál corresponde cada consecuencia?",
+      "categorias": [
+        {
+          "id": "directo",
+          "nombre": "Enviar al broker dentro de la tx"
+        },
+        {
+          "id": "after",
+          "nombre": "Listener `AFTER_COMMIT` de Spring"
+        },
+        {
+          "id": "outbox",
+          "nombre": "Transactional Outbox + relay"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Si la transacción hace rollback, el mundo ya se enteró de algo que no pasó",
+          "categoria": "directo",
+          "porque": "El mensaje sale antes del commit."
+        },
+        {
+          "texto": "Con el broker caído, el caso de uso falla aunque el negocio podría seguir",
+          "categoria": "directo",
+          "porque": "El envío está en el camino crítico de la transacción."
+        },
+        {
+          "texto": "Si el proceso muere justo después del commit, el evento se pierde",
+          "categoria": "after",
+          "porque": "El evento solo vive en memoria."
+        },
+        {
+          "texto": "Si el efecto falla después del commit (SMTP caído), nadie lo reintenta",
+          "categoria": "after",
+          "porque": "El listener se ejecuta una vez, en memoria: no queda nada apuntado para volver a intentarlo."
+        },
+        {
+          "texto": "Solo sirve dentro del mismo proceso: no es mensajería",
+          "categoria": "after"
+        },
+        {
+          "texto": "Suficiente para refrescar una caché o actualizar una métrica",
+          "categoria": "after",
+          "porque": "Efectos secundarios que se pueden perder."
+        },
+        {
+          "texto": "El evento se guarda en la misma transacción que el pedido",
+          "categoria": "outbox"
+        },
+        {
+          "texto": "No pierde el evento, pero puede entregarlo repetido (at-least-once)",
+          "categoria": "outbox",
+          "porque": "Si el relay publica y muere antes de marcar la fila, el mensaje sale otra vez."
+        },
+        {
+          "texto": "Hay que limpiar periódicamente una tabla que no deja de crecer",
+          "categoria": "outbox",
+          "porque": "Es la única de las tres con tabla propia. El material avisa: si no se borran las filas ya publicadas, `outbox` crece sin fin."
+        }
+      ],
+      "explicacion": "El caso de uso es el mismo en los tres casos; cambia la fiabilidad. Directo al broker es escritura dual: no sirve para nada. `AFTER_COMMIT` no notifica lo que no pasó, pero puede perder el evento: solo para efectos prescindibles. El outbox no lo pierde nunca, a cambio de duplicados posibles y una tabla que mantener."
+    },
+    {
+      "id": "d6-e40",
+      "tipo": "multi",
+      "concepto": "d6-outbox",
+      "dificultad": 3,
+      "pregunta": "Hoy los eventos se publican con `SpringPublicadorDeEventosAdapter` (eventos de Spring en memoria). Quieres pasar a Transactional Outbox. ¿Qué hay que crear o tocar?",
+      "opciones": [
+        {
+          "texto": "Un nuevo adaptador que implemente `PublicadorDeEventos` insertando en `outbox`",
+          "correcta": true,
+          "porque": "Mismo puerto, otra implementación: escribe la fila dentro de la transacción del caso de uso."
+        },
+        {
+          "texto": "Una migración de Flyway que cree la tabla `outbox`",
+          "correcta": true,
+          "porque": "La tabla es esquema: se versiona con el resto de migraciones."
+        },
+        {
+          "texto": "Un relay que lea las filas pendientes y las envíe al broker",
+          "correcta": true,
+          "porque": "Es la otra mitad del patrón: un proceso aparte, en infraestructura, que publica y marca."
+        },
+        {
+          "texto": "`ConfirmarPedidoService`, para que escriba en la tabla `outbox`",
+          "porque": "El servicio sigue llamando a `publicador.publicar(...)` y no se entera del cambio: para eso está el puerto."
+        },
+        {
+          "texto": "El agregado `Pedido`, para que serialice sus eventos a JSON",
+          "porque": "El dominio registra hechos; el formato del mensaje es cosa del adaptador."
+        },
+        {
+          "texto": "El puerto `PublicadorDeEventos`, para añadirle un método `registrar`",
+          "porque": "El contrato no cambia: `publicar(List<EventoDeDominio>)` vale para las tres implementaciones."
+        }
+      ],
+      "explicacion": "El radio de impacto se queda en infraestructura: un adaptador nuevo, una migración y un relay. Dominio, puerto y casos de uso no cambian. Esa es la gracia de que el puerto sea de la aplicación: cambia la fiabilidad sin tocar el negocio."
+    },
+    {
+      "id": "d6-e41",
+      "tipo": "test",
+      "concepto": "d6-idempotencia-y-sagas",
+      "dificultad": 1,
+      "pregunta": "Con outbox la entrega de mensajes es at-least-once. ¿Qué le exige eso a quien consume `PedidoCancelado`?",
+      "opciones": [
+        {
+          "texto": "Ser idempotente: procesarlo dos veces equivale a procesarlo una",
+          "correcta": true,
+          "porque": "Los duplicados van a llegar. Se resuelven con idempotencia natural del caso de uso o registrando el `mensaje-id` ya procesado."
+        },
+        {
+          "texto": "Confirmar la recepción al productor antes de empezar a procesarlo",
+          "porque": "No elimina los duplicados: el relay puede reenviar un mensaje que ya se entregó."
+        },
+        {
+          "texto": "Compartir una transacción distribuida con el servicio que lo publicó",
+          "porque": "Precisamente no hay transacción que abrace a los dos servicios; por eso existe el outbox."
+        },
+        {
+          "texto": "Descartar cualquier mensaje que llegue más tarde de lo esperado",
+          "porque": "Llegar tarde es normal en consistencia eventual; lo que hay que detectar es el repetido, no el lento."
+        }
+      ],
+      "explicacion": "El outbox garantiza que el mensaje no se pierde; no que llegue una sola vez. Por eso un consumidor siempre es idempotente: liberar stock o reembolsar dos veces por un mensaje repetido es un fallo del consumidor, no del productor."
+    },
+    {
+      "id": "d6-e42",
+      "tipo": "clasificar",
+      "concepto": "d6-idempotencia-y-sagas",
+      "dificultad": 2,
+      "enunciado": "Sagas: ¿cada rasgo describe la coreografía o la orquestación?",
+      "categorias": [
+        {
+          "id": "coreografia",
+          "nombre": "Coreografía"
+        },
+        {
+          "id": "orquestacion",
+          "nombre": "Orquestación"
+        }
+      ],
+      "items": [
+        {
+          "texto": "Cada servicio reacciona a los eventos de los demás, sin coordinador",
+          "categoria": "coreografia"
+        },
+        {
+          "texto": "Un componente con estado envía comandos y decide las compensaciones",
+          "categoria": "orquestacion"
+        },
+        {
+          "texto": "El flujo completo se lee en un solo sitio",
+          "categoria": "orquestacion"
+        },
+        {
+          "texto": "Para entender el flujo hay que leer varios servicios",
+          "categoria": "coreografia"
+        },
+        {
+          "texto": "Riesgo de ciclos de eventos y de no saber quién compensa",
+          "categoria": "coreografia"
+        },
+        {
+          "texto": "Riesgo de acabar con un componente «dios» que conoce a todos",
+          "categoria": "orquestacion"
+        },
+        {
+          "texto": "Recomendada para 2–3 pasos y flujos estables",
+          "categoria": "coreografia"
+        },
+        {
+          "texto": "Recomendada con 4 o más pasos o compensaciones complejas",
+          "categoria": "orquestacion"
+        }
+      ],
+      "explicacion": "Coreografía: menos acoplamiento y flujo disperso. Orquestación: flujo visible y centralizado, a costa de un componente que conoce a todos. En hexagonal el orquestador es un servicio de aplicación (o un agregado con estado) que escucha por adaptadores de entrada y manda comandos por puertos de salida."
+    },
+    {
+      "id": "d6-e43",
+      "tipo": "vf",
+      "concepto": "d6-idempotencia-y-sagas",
+      "dificultad": 1,
+      "afirmacion": "En una saga, compensar un cobro con un reembolso no equivale a un rollback: el cobro no desaparece y el cliente ve los dos movimientos en su extracto.",
+      "respuesta": true,
+      "explicacion": "Las compensaciones deshacen semánticamente, no técnicamente: un reembolso es otra transacción local, y hay que diseñarla con el negocio. Además, cada paso de la saga publica con outbox y cada consumidor es idempotente; si no, la saga se queda colgada."
+    },
+    {
+      "id": "d6-e44",
+      "tipo": "dependencia",
+      "concepto": "d6-idempotencia-y-sagas",
+      "dificultad": 2,
+      "origen": {
+        "zona": "adaptador-in",
+        "nombre": "PagoConfirmadoKafkaListener"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "puerto-in",
+        "nombre": "RegistrarPagoUseCase"
+      },
+      "permitida": true,
+      "explicacion": "Un listener de Kafka es un adaptador de entrada: recibe algo de fuera y dispara un caso de uso, igual que un controlador REST. Depende del puerto de entrada, nunca de `RegistrarPagoService` ni del repositorio. La deduplicación del mensaje y el caso de uso se confirman en la misma transacción."
+    },
+    {
+      "id": "d6-e45",
+      "tema": "cobro-dentro-de-la-transaccion",
+      "tipo": "test",
+      "concepto": "d6-pago-tres-fases",
+      "dificultad": 1,
+      "enClase": true,
+      "examen": true,
+      "pregunta": "¿Por qué la llamada a la pasarela de pago no debe hacerse dentro de la transacción de base de datos?",
+      "opciones": [
+        {
+          "texto": "El rollback no deshace el cobro y la conexión queda retenida",
+          "correcta": true,
+          "porque": "La transacción solo abarca la BD: da una atomicidad falsa. Y con la conexión ocupada los segundos que dura la llamada, el pool marca el techo de pagos por segundo."
+        },
+        {
+          "texto": "Spring no permite hacer llamadas HTTP dentro de un método `@Transactional`",
+          "porque": "Lo permite sin rechistar; por eso el error es tan frecuente en proyectos por capas."
+        },
+        {
+          "texto": "La pasarela quedaría bloqueada hasta que la base de datos haga commit",
+          "porque": "Es al revés: la pasarela no sabe nada de la transacción y cobra igual. Lo que queda retenido mientras ella responde es la conexión de BD."
+        },
+        {
+          "texto": "Un adaptador HTTP no puede inyectarse en un servicio que usa transacciones",
+          "porque": "Se inyecta por su puerto como cualquier otro. El problema no es de cableado, sino de qué queda dentro de la transacción."
+        }
+      ],
+      "explicacion": "Una transacción de BD no puede deshacer el mundo exterior. Meter dentro una llamada remota da una falsa sensación de atomicidad (si luego falla el guardado: cliente cobrado, pedido sin pagar) y retiene conexión y bloqueos durante segundos. Regla: nunca I/O remoto con una transacción abierta."
+    },
+    {
+      "id": "d6-e46",
+      "tema": "cobro-dentro-de-la-transaccion",
+      "tipo": "test",
+      "concepto": "d6-pago-tres-fases",
+      "dificultad": 2,
+      "enClase": true,
+      "examen": true,
+      "pregunta": "En un servicio por capas, `confirmarYCobrar` pertenece a una clase anotada con `@Transactional`: descuenta stock, llama por HTTP a la pasarela y, al final, guarda el pedido como PAGADO. El cobro se aprueba, pero el último `save` falla. ¿Cómo queda el sistema?",
+      "opciones": [
+        {
+          "texto": "Cliente cobrado y, tras el rollback, un pedido que no consta como pagado",
+          "correcta": true,
+          "porque": "La BD deshace stock y estado, pero el cargo ya está hecho en la pasarela y nadie sabe que hay que devolverlo."
+        },
+        {
+          "texto": "Todo revertido: el rollback anula también el cargo en la pasarela",
+          "porque": "La pasarela es otro sistema: no participa en la transacción de la base de datos."
+        },
+        {
+          "texto": "Pedido PAGADO: el estado se asignó en memoria antes de que fallara el `save`",
+          "porque": "Lo asignado en memoria no sobrevive al rollback: en la BD el pedido vuelve a su estado anterior."
+        },
+        {
+          "texto": "Coherente: Spring repite el `save` hasta que la BD refleja el cobro",
+          "porque": "No hay reintento automático; y si lo hubiera sobre el método entero, volvería a cobrar."
+        }
+      ],
+      "explicacion": "Es el dolor clásico de la llamada externa dentro de la transacción: atomicidad falsa. El diseño del curso lo evita con tres fases: registrar el intento en una transacción corta, cobrar sin transacción y reflejar el resultado en otra, de modo que siempre queda constancia de lo que pasó."
+    },
+    {
+      "id": "d6-e47",
+      "tipo": "ordenar",
+      "concepto": "d6-pago-tres-fases",
+      "dificultad": 2,
+      "enunciado": "Ordena lo que hace `PagarPedidoService.ejecutar` cuando el pago sale bien a la primera.",
+      "pasos": [
+        "Transacción corta: buscar si ya existe un intento con esa clave de idempotencia",
+        "Dentro de ella: comprobar que el pedido está CONFIRMADO, registrar el intento `EN_CURSO` y hacer commit",
+        "Sin transacción abierta: `pasarela.cobrar(...)` enviando la misma clave",
+        "Nueva transacción corta: recargar el pedido, que pudo cambiar mientras se cobraba",
+        "`marcarComoPagado`, guardar, evento `PedidoPagado` al outbox e intento `APROBADO`; commit",
+        "Devolver `Pagado` al controlador, que responde 200"
+      ],
+      "explicacion": "Dos transacciones cortas con la llamada externa en medio, sin transacción. La primera deja constancia del intento antes de cobrar; la segunda refleja el resultado y apunta el evento. Pase lo que pase entre medias, el intento `EN_CURSO` permite resolverlo después sin cobrar otra vez."
+    },
+    {
+      "id": "d6-e48",
+      "tipo": "cazar",
+      "concepto": "d6-pago-tres-fases",
+      "dificultad": 3,
+      "enunciado": "Versión ingenua de `PagarPedidoService`. Usar `tx.enTransaccion` no es el error: marca la dependencia que un servicio de aplicación no debería tener y las dos llamadas que no deberían hacerse dentro de la transacción.",
+      "contexto": "application/service/PagarPedidoService.java",
+      "codigo": "public class PagarPedidoService implements PagarPedidoUseCase {\n\n    private final PedidoRepository pedidos;\n    private final PasarelaDePago pasarela;\n    private final KafkaTemplate<String, String> kafka;\n    private final EjecutorTransaccional tx;\n    private final Clock clock;\n\n    @Override\n    public ResultadoPagoPedido ejecutar(PagarPedidoCommand cmd) {\n        return tx.enTransaccion(() -> {\n            Pedido pedido = pedidos.buscarPorId(cmd.pedidoId())\n                    .orElseThrow(() ->\n                            new PedidoNoEncontradoException(cmd.pedidoId()));\n            ResultadoCobro cobro = pasarela.cobrar(solicitudDe(pedido, cmd));\n            if (!(cobro instanceof ResultadoCobro.Aprobado aprobado)) {\n                return resultadoNoAprobado(pedido, cobro);\n            }\n            pedido.marcarComoPagado(clock.instant());\n            pedidos.guardar(pedido);\n            kafka.send(\"pedidos.eventos\", pedido.id().toString());\n            return new ResultadoPagoPedido.Pagado(pedido.id(),\n                                                  aprobado.referenciaPago());\n        });\n    }\n}",
+      "culpables": [
+        {
+          "linea": 5,
+          "porque": "El servicio de aplicación depende de un tipo de infraestructura (Kafka) en lugar del puerto `PublicadorDeEventos`."
+        },
+        {
+          "linea": 15,
+          "porque": "Llamada remota con la transacción abierta: la conexión queda retenida durante el cobro y, si después falla el guardado, hay rollback sin deshacer el cargo."
+        },
+        {
+          "linea": 21,
+          "porque": "Escritura dual: el mensaje sale antes del commit. El evento debe entregarse al puerto, cuyo adaptador outbox lo guarda en la misma transacción."
+        }
+      ],
+      "explicacion": "El pago correcto separa tres fases: preparar en una transacción corta, cobrar sin transacción y registrar el resultado en otra. Y el evento no se envía al broker desde el servicio: se entrega al puerto `PublicadorDeEventos`, cuyo adaptador outbox lo guarda junto al pedido."
+    },
+    {
+      "id": "d6-e49",
+      "tipo": "multi",
+      "concepto": "d6-pago-tres-fases",
+      "dificultad": 3,
+      "pregunta": "En el diseño en tres fases de `PagarPedido`, ¿cuáles de estas operaciones se ejecutan dentro de una transacción de base de datos?",
+      "opciones": [
+        {
+          "texto": "Registrar el intento de pago en estado `EN_CURSO`",
+          "correcta": true,
+          "porque": "Fase 1: deja constancia del intento antes de cobrar."
+        },
+        {
+          "texto": "Llamar a `pasarela.cobrar(...)`",
+          "porque": "Fase 2: es I/O remoto y va sin transacción abierta."
+        },
+        {
+          "texto": "Recargar el pedido y llamar a `marcarComoPagado`",
+          "correcta": true,
+          "porque": "Fase 3: la decisión se toma con el agregado recién cargado, dentro de la transacción."
+        },
+        {
+          "texto": "Insertar `PedidoPagado` en la tabla `outbox`",
+          "correcta": true,
+          "porque": "Fase 3: el evento se confirma junto con el cambio de estado."
+        },
+        {
+          "texto": "Actualizar el intento a `APROBADO`",
+          "correcta": true,
+          "porque": "Fase 3: pedido, evento e intento se confirman en el mismo commit."
+        },
+        {
+          "texto": "Reintentar el cobro con la misma clave tras un timeout",
+          "porque": "Reintentar es volver a llamar a la pasarela: otra vez fuera de la transacción."
+        }
+      ],
+      "explicacion": "Dentro de transacción va todo lo que es base de datos propia: intento, pedido y outbox, en dos transacciones cortas. Fuera queda lo único que no controlas: la red. Un test lo vigila con un ejecutor espía y una pasarela fake que falla si la llaman «dentro»."
+    },
+    {
+      "id": "d6-e50",
+      "tipo": "emparejar",
+      "concepto": "d6-pago-tres-fases",
+      "dificultad": 3,
+      "enClase": true,
+      "enunciado": "¿Qué tipo de test le corresponde a cada comprobación?",
+      "pares": [
+        {
+          "izq": "`PagarPedidoService` nunca llama a la pasarela dentro de una transacción",
+          "der": "Unitario con fakes escritos a mano (ejecutor espía, pasarela fake), sin Spring"
+        },
+        {
+          "izq": "`Pedido.confirmar` registra `PedidoConfirmado`",
+          "der": "Unitario de dominio: Java puro, sin ningún doble"
+        },
+        {
+          "izq": "`PedidoPersistenceAdapter` guarda y recupera el agregado completo",
+          "der": "`@DataJpaTest` contra PostgreSQL real con Testcontainers"
+        },
+        {
+          "izq": "`StripeLikePasarelaAdapter` convierte un 503 (servicio no disponible) en `Indeterminado`",
+          "der": "Test del adaptador con WireMock simulando el servicio remoto"
+        },
+        {
+          "izq": "Si el bloque falla tras `guardar`, no queda nada en la BD",
+          "der": "`@SpringBootTest` sin `@Transactional` en el test y una consulta independiente"
+        }
+      ],
+      "explicacion": "La lógica del caso de uso y sus escenarios de fallo se prueban en milisegundos con dobles escritos a mano, sin Spring ni BD. Cada adaptador se prueba contra su tecnología, real o simulada (PostgreSQL con Testcontainers, WireMock). Y el comportamiento transaccional real necesita un commit de verdad."
+    },
+    {
+      "id": "d6-e51",
+      "tipo": "test",
+      "concepto": "d6-pago-idempotencia",
+      "dificultad": 2,
+      "examen": true,
+      "pregunta": "`PagarPedido` llama a la pasarela y esta no responde: salta el timeout. ¿Cómo debe tratarlo el sistema?",
+      "opciones": [
+        {
+          "texto": "Como indeterminado: el intento sigue `EN_CURSO` con la misma clave",
+          "correcta": true,
+          "porque": "No sabemos si se cobró. Un reintento con la misma clave, o el job de conciliación, hace que la pasarela devuelva el resultado original sin cobrar de nuevo."
+        },
+        {
+          "texto": "Como rechazado: se avisa al cliente para que lo intente de nuevo",
+          "porque": "Si en realidad se cobró, el nuevo intento del cliente es un segundo cobro. Un timeout no es un rechazo."
+        },
+        {
+          "texto": "Como aprobado: se marca PAGADO y se corrige después si no hubo cargo",
+          "porque": "Darías por pagado, y quizá enviarías, un pedido que a lo mejor no se cobró."
+        },
+        {
+          "texto": "Como error: se revierte todo y el siguiente intento usa una clave nueva",
+          "porque": "Con una clave nueva la pasarela no puede reconocer el reintento y cobra otra vez."
+        }
+      ],
+      "explicacion": "El puerto `PasarelaDePago` distingue tres resultados: `Aprobado`, `Rechazado` e `Indeterminado` (timeout, 5xx, red). Tratar un timeout como rechazo es la forma más rápida de cobrar dos veces. El cliente recibe un 202 «en proceso» y el intento se resuelve después."
+    },
+    {
+      "id": "d6-e52",
+      "tipo": "emparejar",
+      "concepto": "d6-pago-idempotencia",
+      "dificultad": 3,
+      "enunciado": "Matriz de fallos de `PagarPedido`: une cada situación con lo que ocurre después.",
+      "pares": [
+        {
+          "izq": "La pasarela rechaza la tarjeta",
+          "der": "Intento `RECHAZADO`; para probar con otra tarjeta hace falta una clave nueva"
+        },
+        {
+          "izq": "Timeout o 5xx (fallo del servidor) de la pasarela",
+          "der": "Intento `EN_CURSO`; lo resuelve un reintento con la misma clave o la conciliación"
+        },
+        {
+          "izq": "Conflicto de versión al guardar en la fase 3",
+          "der": "Se repite solo la fase 3; no se vuelve a llamar a la pasarela"
+        },
+        {
+          "izq": "El pedido se canceló mientras se cobraba",
+          "der": "Intento `REQUIERE_REEMBOLSO`; un job de compensación devuelve el dinero"
+        },
+        {
+          "izq": "Kafka está caído al terminar la fase 3",
+          "der": "`PedidoPagado` espera en el outbox a que el relay pueda publicarlo"
+        },
+        {
+          "izq": "Doble clic: dos peticiones con la misma clave",
+          "der": "Solo una registra el intento; la otra recibe «en proceso»"
+        }
+      ],
+      "explicacion": "Fuera de la transacción el código tiene que decir qué pasa en cada caso. La clave de idempotencia y el estado del intento convierten cada fallo en algo recuperable: nada se pierde y nada se cobra dos veces, falle la pasarela, la BD, el broker o el propio proceso."
+    },
+    {
+      "id": "d6-e53",
+      "tipo": "huecos",
+      "concepto": "d6-pago-idempotencia",
+      "dificultad": 2,
+      "enunciado": "Completa el adaptador de la pasarela: qué puerto implementa, qué dato viaja en la cabecera y cómo traduce un 5xx o un timeout.",
+      "codigo": "public class StripeLikePasarelaAdapter implements {{1}} {\n\n    @Override\n    public ResultadoCobro cobrar(SolicitudCobro s) {\n        try {\n            CobroResponse r = http.post().uri(\"/v1/cobros\")\n                    .header(\"Idempotency-Key\", s.{{2}}())\n                    .body(aPeticion(s))\n                    .retrieve()\n                    .body(CobroResponse.class);\n            return aResultado(r);\n        } catch (HttpServerErrorException | ResourceAccessException e) {\n            // 5xx, timeout o error de red\n            return new ResultadoCobro.{{3}}(e.getMessage());\n        }\n    }\n}",
+      "huecos": {
+        "1": {
+          "correcta": "PasarelaDePago",
+          "distractores": [
+            "PagarPedidoUseCase",
+            "RestClient",
+            "RegistroDeIntentosDePago"
+          ],
+          "porque": "Es un adaptador de salida: implementa el puerto que define la aplicación."
+        },
+        "2": {
+          "correcta": "claveIdempotencia",
+          "distractores": [
+            "tokenPago",
+            "referenciaPedido",
+            "importe"
+          ],
+          "porque": "La misma clave que envió el cliente viaja hasta la pasarela: idempotencia de punta a punta."
+        },
+        "3": {
+          "correcta": "Indeterminado",
+          "distractores": [
+            "Rechazado",
+            "Aprobado"
+          ],
+          "porque": "No sabemos si se cobró. Tratarlo como rechazo llevaría a un segundo cobro."
+        }
+      },
+      "explicacion": "El adaptador es un traductor: implementa el puerto de salida, propaga la clave de idempotencia y convierte los errores técnicos en resultados que el caso de uso entiende. Un 5xx o un timeout no es un rechazo: es `Indeterminado`, porque no sabemos si se cobró."
+    },
+    {
+      "id": "d6-e54",
+      "tipo": "dependencia",
+      "concepto": "d6-pago-idempotencia",
+      "dificultad": 1,
+      "enClase": true,
+      "origen": {
+        "zona": "servicio",
+        "nombre": "PagarPedidoService"
+      },
+      "relacion": "inyecta",
+      "destino": {
+        "zona": "adaptador-out",
+        "nombre": "StripeLikePasarelaAdapter"
+      },
+      "permitida": false,
+      "explicacion": "El servicio depende de la abstracción `PasarelaDePago`, que define la aplicación; el adaptador concreto lo cablea `BeanConfiguration`. Gracias a eso el test usa una `PasarelaDePagoFake` escrita a mano y cambiar de pasarela no toca el caso de uso."
+    },
+    {
+      "id": "d6-e55",
+      "tema": "reconstituir-al-leer",
+      "tipo": "test",
+      "concepto": "d6-crear-reconstituir",
+      "dificultad": 3,
+      "examen": true,
+      "pregunta": "`Pizza` tiene una fábrica `Pizza.create(...)`, que genera el id y registra `PizzaCreated`, y un constructor `protected`. ¿Cómo reconstruye su mapper JPA, que vive en otro paquete, una pizza leída de la base de datos?",
+      "opciones": [
+        {
+          "texto": "Con una subclase privada `Hydrate extends Pizza` dentro del mapper, que llama a `super(...)`",
+          "correcta": true,
+          "porque": "`protected` da acceso a las subclases estén donde estén. No pasa por `create`, así que no hay id nuevo ni evento."
+        },
+        {
+          "texto": "Con `Pizza.create(...)`, copiando después encima el id leído",
+          "porque": "Cada lectura registraría un `PizzaCreated` falso, y el id ya se habría generado de nuevo."
+        },
+        {
+          "texto": "Haciendo público el constructor, solo para el mapper",
+          "porque": "Cualquiera podría saltarse la fábrica. El material lo da como trampa: no se abre el dominio para comodidad del mapper."
+        },
+        {
+          "texto": "Con reflexión, abriendo los campos privados con `setAccessible(true)`",
+          "porque": "Se salta las validaciones del constructor y se rompe en silencio al renombrar un campo. También es una trampa del material."
+        }
+      ],
+      "explicacion": "Visto en clase con el ejercicio de la pizza: es la versión con constructor `protected` de `Pedido.reconstituir(...)`. Un coste a conocer: lo que devuelve el repositorio es un `Hydrate`. El `equals` por id funciona, pero `getClass() == Pizza.class` da `false`.",
+      "enClase": true
+    },
+    {
+      "id": "d6-e56",
+      "tipo": "vf",
+      "concepto": "d6-crear-reconstituir",
+      "dificultad": 2,
+      "afirmacion": "Generar el id en el dominio con un UUID obliga a aceptar un índice primario fragmentado en las tablas muy grandes.",
+      "respuesta": false,
+      "explicacion": "Lo que fragmenta el índice es UUIDv4, porque es aleatorio. Si preocupa, se usa UUIDv7 (RFC 9562), que va ordenado por tiempo. Se genera con una librería pequeña o una factoría inyectada, y el tipo `PedidoId(UUID)` no cambia. Visto en clase.",
+      "enClase": true
+    },
+    {
+      "id": "d6-e57",
+      "tipo": "test",
+      "concepto": "d6-esquema-y-version",
+      "dificultad": 3,
+      "pregunta": "El dominio genera el id con `PedidoId.nuevo()` y `PedidoJpaEntity` lo recibe ya asignado. ¿Qué hace `save()` de Spring Data con un pedido nuevo, y qué cambia si la entidad tiene `@Version Long version`?",
+      "opciones": [
+        {
+          "texto": "No sabe si la entidad es nueva y hace un `SELECT` previo; con la versión a `null` la reconoce como nueva y hace `persist` directamente",
+          "correcta": true,
+          "porque": "Con id asignado, el id no sirve para saber si es nueva. La versión a `null` sí: otro motivo para tenerla."
+        },
+        {
+          "texto": "Lanza una excepción: Spring Data solo admite ids que genere la base de datos",
+          "porque": "Funciona con ids asignados, pero a costa de una consulta de más en cada alta."
+        },
+        {
+          "texto": "Inserta directamente: el id no existe en la BD, así que no hace falta comprobar nada",
+          "porque": "Para saber que no existe tendría que consultar la BD: ese es justo el `SELECT` previo."
+        },
+        {
+          "texto": "Ejecuta siempre un `UPDATE`, así que el primer `save()` no guarda nada",
+          "porque": "Hace `merge`: tras el `SELECT`, inserta si no existe. No pierde el pedido, pero consulta de más."
+        }
+      ],
+      "explicacion": "Visto en clase con la identidad generada por el dominio. Con id asignado, Spring Data no puede deducir si la entidad es nueva y hace un `merge`, con un `SELECT` delante. Un `@Version` de tipo envoltorio a `null` le dice que es nueva. Y es el mismo campo que protege del lost update con el bloqueo optimista.",
+      "enClase": true
+    },
+    {
+      "id": "d6-e58",
+      "tipo": "vf",
+      "concepto": "d6-specification",
+      "dificultad": 2,
+      "afirmacion": "Una pantalla de búsqueda con filtros opcionales (estado, cliente y fechas) justifica por sí sola el patrón Specification.",
+      "respuesta": false,
+      "explicacion": "Specification compensa cuando el criterio es una regla de negocio y se reutiliza en varios sitios. Unos filtros de pantalla son una lectura: basta una consulta con parámetros nombrados, del tipo `(:estado is null or estado = :estado)`, y por el camino de lectura del CQRS ligero. Visto en clase: Pedro lo ve una exageración para los filtros.",
+      "enClase": true
+    }
+  ]
+}
